@@ -181,7 +181,7 @@ export const LandingSplitPage: React.FC<LandingSplitPageProps> = ({ onOpenGuide 
             }
             onMouseEnter={() => setFocusedSide('avp')}
             onMouseLeave={() => setFocusedSide(null)}
-            className="relative flex-1 basis-0 avp-grid-bg bg-[#0A0A0D]/90 border-b lg:border-b-0 lg:border-r border-white/10 px-6 sm:px-10 lg:px-14 py-10 sm:py-14 lg:py-16 flex flex-col justify-between min-h-[380px] lg:min-h-[calc(100vh-8rem)]"
+            className="relative lg:flex-1 lg:basis-0 avp-grid-bg bg-[#0A0A0D]/90 border-b lg:border-b-0 lg:border-r border-white/10 px-6 sm:px-10 lg:pl-14 lg:pr-48 py-10 sm:py-14 lg:py-16 flex flex-col justify-between lg:min-h-[calc(100vh-8rem)]"
           >
             {/* Atmospheric orange corner illumination */}
             <div
@@ -241,7 +241,7 @@ export const LandingSplitPage: React.FC<LandingSplitPageProps> = ({ onOpenGuide 
           </motion.section>
 
           {/* CENTER MOBILE / TABLET CREST DIVIDER (< lg) */}
-          <div className="lg:hidden relative z-30 -my-6 py-8 px-4 bg-[#060608] border-y border-white/10 flex justify-center">
+          <div className="lg:hidden relative z-30 py-8 px-4 bg-[#060608] border-y border-white/10 flex justify-center">
             <InteractiveCrest
               focusedSide={focusedSide}
               onFocusChange={setFocusedSide}
@@ -263,7 +263,7 @@ export const LandingSplitPage: React.FC<LandingSplitPageProps> = ({ onOpenGuide 
             }
             onMouseEnter={() => setFocusedSide('lab')}
             onMouseLeave={() => setFocusedSide(null)}
-            className="relative flex-1 basis-0 bg-[#050507]/95 px-6 sm:px-10 lg:px-14 lg:pl-20 py-10 sm:py-14 lg:py-16 flex flex-col justify-between min-h-[380px] lg:min-h-[calc(100vh-8rem)]"
+            className="relative lg:flex-1 lg:basis-0 bg-[#050507]/95 px-6 sm:px-10 lg:pr-14 lg:pl-48 py-10 sm:py-14 lg:py-16 flex flex-col justify-between lg:min-h-[calc(100vh-8rem)]"
           >
             {/* Atmospheric crimson laboratory lighting */}
             <div
