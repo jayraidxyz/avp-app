@@ -137,7 +137,7 @@ export const ResearchStudio: React.FC = () => {
                 <span>Research Assistant</span>
               </div>
               <h3 className="font-heading font-bold text-xl text-white mt-1">
-                Signal Analyst Chat
+                Research Analyst Chat
               </h3>
             </div>
             <div className="flex items-center gap-1.5 text-xs text-[#A3A3A3]">
@@ -207,7 +207,7 @@ export const ResearchStudio: React.FC = () => {
                     : 'bg-[#050505] border border-[#2A2A2A] text-[#F2F2F2] mr-4'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[#A3A3A3] mb-1">
+                <div className="flex items-center justify-between gap-2 text-xs text-[#B3B3B3] mb-1">
                   <span className="font-heading font-bold text-[#FF554A]">
                     {m.role === 'user' ? 'You' : 'Analyst'}
                   </span>
@@ -245,7 +245,7 @@ export const ResearchStudio: React.FC = () => {
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask about incentives, load, or tokenomics..."
             aria-label="Ask Toxicology Research Assistant"
-            className="flex-1 min-h-[48px] rounded-full bg-[#161616] border border-[#2A2A2A] px-4 text-sm text-white placeholder:text-[#737373] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+            className="flex-1 min-h-[48px] rounded-full bg-[#161616] border border-[#2A2A2A] px-4 text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
           />
           <ActionButton
             type="submit"
@@ -285,7 +285,7 @@ export const ResearchStudio: React.FC = () => {
                 rows={2}
                 value={imagePrompt}
                 onChange={(e) => setImagePrompt(e.target.value)}
-                className="w-full rounded-2xl bg-[#161616] border border-[#2A2A2A] p-3 text-sm text-white placeholder:text-[#737373] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+                className="w-full rounded-2xl bg-[#161616] border border-[#2A2A2A] p-3 text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
               />
             </div>
 

@@ -10,7 +10,7 @@
   --color-brand-red-hover: #FF2A1F;
   --color-brand-red-text: #FF554A;
   --color-text-primary: #FFFFFF;
-  --color-text-muted: #A3A3A3;
+  --color-text-muted: #B3B3B3;
 
   --font-heading: "Space Grotesk", "Sora", sans-serif;
   --font-body: "Inter", sans-serif;
@@ -27,7 +27,7 @@
   --red-hover: #FF2A1F;
   --red-glow: rgba(225, 0, 0, 0.45);
   --text: #FFFFFF;
-  --muted: #A3A3A3;
+  --muted: #B3B3B3;
 }
 
 html,
@@ -39,6 +39,11 @@ body {
   line-height: 1.5;
   overflow-x: hidden;
   -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid #FF554A;
+  outline-offset: 2px;
 }
 
 .font-heading {
@@ -82,7 +87,47 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+.font-jakarta {
+  font-family: "Plus Jakarta Sans", "DM Sans", sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.font-dm {
+  font-family: "DM Sans", "Inter", sans-serif;
+}
+
+.avp-grid-bg {
+  background-image:
+    linear-gradient(rgba(224, 108, 71, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(224, 108, 71, 0.08) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+@keyframes crossover-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.crossover-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: crossover-marquee 30s linear infinite;
+}
+
+.crossover-marquee-track:hover {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .crossover-marquee-track {
+    animation: none !important;
+    transform: none !important;
+  }
+
   *,
   *::before,
   *::after {

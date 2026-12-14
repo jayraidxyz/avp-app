@@ -13,6 +13,10 @@ interface LabScanner3DProps {
   turnVersion: number;
   turnDirection: -1 | 1;
   autoOrbit: boolean;
+  isPaused: boolean;
+  reducedMotion: boolean;
+  isSoftwareGl?: boolean;
+  onWebGLFailure?: () => void;
 }
 
 const _camTarget = new THREE.Vector3();
@@ -67,6 +71,8 @@ const ScannerSceneContent: React.FC<LabScanner3DProps> = ({
   turnVersion,
   turnDirection,
   autoOrbit,
+  isPaused,
+  reducedMotion,
 }) => {
   const controlsRef = useRef<React.ComponentRef<typeof OrbitControls> | null>(null);
   const crownRef = useRef<THREE.Group | null>(null);
@@ -75,9 +81,13 @@ const ScannerSceneContent: React.FC<LabScanner3DProps> = ({
   const ringMatRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([]);
   const transitioningRef = useRef(false);
 
-  const { camera } = useThree();
+  const { camera, invalidate, gl } = useThree();
 
-  const gridTex = useMemo(() => createPlatformGridTexture(), []);
+  const gridTex = useMemo(() => {
+    const tex = createPlatformGridTexture();
+    tex.anisotropy = Math.min(4, gl.capabilities.getMaxAnisotropy());
+    return tex;
+  }, [gl]);
 
   const crownGeo = useMemo(() => {
     const shape = new THREE.Shape();
@@ -108,9 +118,56 @@ const ScannerSceneContent: React.FC<LabScanner3DProps> = ({
     };
   }, [gridTex, crownGeo]);
 
+  // Snap or trigger render on stage updates when reduced motion is active (on-demand frameloop)
   useEffect(() => {
+    if (reducedMotion) {
+      for (let i = 0; i < 5; i++) {
+        const stageNum = i + 1;
+        const mesh = ringRefs.current[i];
+        const mat = ringMatRefs.current[i];
+        const isDone = stageNum <= completedStages;
+        const isActive = stageNum === activeStage && !isDone;
+        if (mesh) {
+          mesh.position.y = isDone ? 0.36 + i * 0.22 : isActive ? 0.28 + i * 0.18 : 0.08 + i * 0.03;
+        }
+        if (mat) {
+          if (isDone) {
+            mat.color.copy(_whiteColor);
+            mat.emissive.copy(_whiteColor);
+            mat.emissiveIntensity = 0.75;
+          } else if (isActive) {
+            mat.color.copy(_redColor);
+            mat.emissive.copy(_redColor);
+            mat.emissiveIntensity = 0.95;
+          } else {
+            mat.color.copy(_dimColor);
+            mat.emissive.copy(_redColor);
+            mat.emissiveIntensity = 0.08;
+          }
+        }
+      }
+      invalidate();
+    }
+  }, [completedStages, activeStage, reducedMotion, invalidate]);
+
+  useEffect(() => {
+    if (reducedMotion && controlsRef.current) {
+      if (cameraPreset === 'overview') {
+        camera.position.set(4.3, 3.2, 4.9);
+        controlsRef.current.target.set(0, 0.95, 0);
+      } else if (cameraPreset === 'core') {
+        camera.position.set(2.4, 1.5, 2.7);
+        controlsRef.current.target.set(0, 0.9, 0);
+      } else {
+        camera.position.set(0.01, 6.0, 1.2);
+        controlsRef.current.target.set(0, 0.7, 0);
+      }
+      controlsRef.current.update();
+      invalidate();
+      return;
+    }
     transitioningRef.current = true;
-  }, [cameraPreset, presetVersion]);
+  }, [cameraPreset, presetVersion, reducedMotion, camera, invalidate]);
 
   useEffect(() => {
     if (turnVersion === 0 || !controlsRef.current) return;
@@ -120,21 +177,24 @@ const ScannerSceneContent: React.FC<LabScanner3DProps> = ({
     _offsetVec.applyAxisAngle(_yAxis, turnDirection * (Math.PI / 4));
     camera.position.copy(target).add(_offsetVec);
     controlsRef.current.update();
-  }, [turnVersion, turnDirection, camera]);
+    if (reducedMotion) invalidate();
+  }, [turnVersion, turnDirection, camera, reducedMotion, invalidate]);
 
   useFrame((state, delta) => {
+    if (isPaused) return;
     const dt = Math.min(delta, 0.05);
     const elapsed = state.clock.getElapsedTime();
 
-    // Floating Crown above center
-    if (crownRef.current) {
-      crownRef.current.position.y = 2.05 + Math.sin(elapsed * 1.6) * 0.06;
-      crownRef.current.rotation.y = Math.sin(elapsed * 0.7) * 0.35;
-    }
+    // Respect prefers-reduced-motion: pause automatic 3D rotation & float
+    if (!reducedMotion) {
+      if (crownRef.current) {
+        crownRef.current.position.y = 2.05 + Math.sin(elapsed * 1.6) * 0.06;
+        crownRef.current.rotation.y = Math.sin(elapsed * 0.7) * 0.35;
+      }
 
-    // Center Coin Disc subtle spin
-    if (coinRef.current) {
-      coinRef.current.rotation.y += dt * 0.45;
+      if (coinRef.current) {
+        coinRef.current.rotation.y += dt * 0.45;
+      }
     }
 
     // Five rising scan rings (light up red -> white as stages complete)
@@ -212,7 +272,6 @@ const ScannerSceneContent: React.FC<LabScanner3DProps> = ({
           <cylinderGeometry args={[3.42, 3.55, 0.14, 64]} />
           <meshStandardMaterial color="#0E0E0E" roughness={0.75} metalness={0.25} />
         </mesh>
-        {/* 4 Cardinal Directional Orientation Beacons around Platform Rim */}
         {[0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2].map((angle, idx) => (
           <group key={angle} rotation={[0, angle, 0]}>
             <mesh position={[0, 0.05, 3.35]}>
@@ -286,9 +345,9 @@ const ScannerSceneContent: React.FC<LabScanner3DProps> = ({
 
       <OrbitControls
         ref={controlsRef}
-        enableDamping
+        enableDamping={!reducedMotion}
         dampingFactor={0.06}
-        autoRotate={autoOrbit}
+        autoRotate={autoOrbit && !reducedMotion && !isPaused}
         autoRotateSpeed={1.2}
         minDistance={2.6}
         maxDistance={10}
@@ -296,18 +355,31 @@ const ScannerSceneContent: React.FC<LabScanner3DProps> = ({
         onStart={() => {
           transitioningRef.current = false;
         }}
+        onChange={() => {
+          if (reducedMotion) invalidate();
+        }}
       />
     </>
   );
 };
 
 export const LabScanner3D: React.FC<LabScanner3DProps> = (props) => {
+  const frameloop: 'always' | 'demand' | 'never' = props.isPaused
+    ? 'never'
+    : props.reducedMotion
+      ? 'demand'
+      : 'always';
+
+  const maxDpr = props.isSoftwareGl ? 1 : 1.5;
+
   return (
     <Canvas
-      shadows
-      dpr={[1, 2]}
+      shadows={!props.isSoftwareGl}
+      frameloop={frameloop}
+      dpr={[1, maxDpr]}
       gl={{
-        antialias: true,
+        antialias: !props.isSoftwareGl,
+        powerPreference: 'high-performance',
         toneMapping: THREE.ACESFilmicToneMapping,
         toneMappingExposure: 1.15,
       }}
@@ -316,6 +388,7 @@ export const LabScanner3D: React.FC<LabScanner3DProps> = (props) => {
         const canvas = gl.domElement;
         canvas.addEventListener('webglcontextlost', (e) => {
           e.preventDefault();
+          props.onWebGLFailure?.();
         });
       }}
       className="w-full h-full"

@@ -3,8 +3,10 @@ import dns from 'dns/promises';
 import net from 'net';
 import { GoogleGenAI } from '@google/genai';
 import {
+  BirdeyeLiquidityOhlcCandle,
   LabCandidatePair,
   LinkCheckResult,
+  LiquidityOhlcSnapshot,
   NewsItem,
   SourceStatus,
   Stage1IdentityData,
@@ -17,35 +19,59 @@ import {
   XAccountSnapshot,
   XPostItem,
 } from '../src/types/lab';
+import { TtlCache, InFlightDeduper, buildLabCacheKey } from './cache';
+import { IpRateLimiter } from './rateLimit';
+import { SourceCircuitBreaker } from './circuitBreaker';
 
-const CACHE_TTL_MS = 60_000;
 const UPSTREAM_TIMEOUT_MS = 8_000;
 
-interface CacheEntry<T> {
-  expiresAt: number;
-  value: T;
-}
+// In-memory protection layers (reset on server restart — no external DB)
+const labCache = new TtlCache();
+const inFlightDeduper = new InFlightDeduper();
+const sourceCircuitBreaker = new SourceCircuitBreaker(3, 60_000);
 
-const apiCache = new Map<string, CacheEntry<unknown>>();
+const scanRateLimiter = new IpRateLimiter({
+  name: 'Diagnostic Lab Scan',
+  windowMs: Number(process.env.LAB_RATE_WINDOW_MS) || 10 * 60_000,
+  maxRequests: Number(process.env.LAB_SCAN_RATE_LIMIT) || 20,
+});
+
+const stageRateLimiter = new IpRateLimiter({
+  name: 'Diagnostic Lab Stage',
+  windowMs: Number(process.env.LAB_RATE_WINDOW_MS) || 10 * 60_000,
+  maxRequests: Number(process.env.LAB_STAGE_RATE_LIMIT) || 120,
+});
 
 function getCached<T>(key: string): T | null {
-  const entry = apiCache.get(key);
-  if (!entry) return null;
-  if (Date.now() > entry.expiresAt) {
-    apiCache.delete(key);
-    return null;
-  }
-  return entry.value as T;
+  return labCache.get<T>(key);
 }
 
 function setCached<T>(key: string, value: T): void {
-  if (apiCache.size > 400) {
-    const now = Date.now();
-    for (const [k, v] of apiCache.entries()) {
-      if (v.expiresAt < now) apiCache.delete(k);
-    }
-  }
-  apiCache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, value });
+  labCache.set(key, value);
+}
+
+function sanitizeErrorMessage(msg: string): string {
+  return msg
+    .replace(/(api[-_]?key|apikey|token|bearer)=[^&\s]+/gi, '$1=[redacted]')
+    .slice(0, 240);
+}
+
+function deriveChainAddressFromUrl(url: string, init: RequestInit): {
+  chain: string;
+  address: string;
+} {
+  const headerChain =
+    init.headers && !Array.isArray(init.headers)
+      ? (init.headers as Record<string, string>)['x-chain'] || ''
+      : '';
+  const chainMatch = url.match(
+    /(?:pairs|tokens|solana|ethereum|base|arbitrum|bsc|polygon|optimism|avalanche)\/([a-z0-9_-]+)/i,
+  );
+  const addrMatch = url.match(/(0x[a-fA-F0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})/);
+  return {
+    chain: headerChain || (chainMatch ? chainMatch[1] : 'global'),
+    address: addrMatch ? addrMatch[1] : 'query',
+  };
 }
 
 function nowTimeTag(): string {
@@ -59,7 +85,8 @@ async function fetchJsonWithRetry<T>(
   init: RequestInit = {},
   retries = 1,
 ): Promise<{ data: T | null; status: SourceStatus }> {
-  const cacheKey = `json:${sourceName}:${url}`;
+  const { chain, address } = deriveChainAddressFromUrl(url, init);
+  const cacheKey = buildLabCacheKey(chain, address, sourceName, url);
   const cached = getCached<T>(cacheKey);
   if (cached !== null) {
     return {
@@ -74,81 +101,122 @@ async function fetchJsonWithRetry<T>(
     };
   }
 
-  let lastError = 'Unknown upstream error';
-  let lastCode: number | undefined;
-  let rateLimited = false;
-  const started = Date.now();
+  const breaker = sourceCircuitBreaker.isOpen(sourceName);
+  if (breaker.open) {
+    return {
+      data: null,
+      status: {
+        source: sourceName,
+        ok: false,
+        latencyMs: 0,
+        cached: false,
+        error: `unknown: source temporarily unavailable (cooldown ${breaker.retryAfterSeconds}s)`,
+      },
+    };
+  }
 
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
-    try {
-      const resp = await fetch(url, {
-        ...init,
-        signal: controller.signal,
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'ToxicologyArchiveLab/1.0',
-          ...(init.headers || {}),
-        },
-      });
-      clearTimeout(timer);
-      lastCode = resp.status;
-
-      if (resp.status === 429) {
-        rateLimited = true;
-        lastError = `${sourceName} rate limit reached (429).`;
-        break;
-      }
-
-      if (!resp.ok) {
-        lastError = `${sourceName} returned HTTP ${resp.status}`;
-        if (resp.status >= 500 && attempt < retries) {
-          await new Promise((r) => setTimeout(r, 250));
-          continue;
-        }
-        break;
-      }
-
-      const json = (await resp.json()) as T;
-      setCached(cacheKey, json);
+  return inFlightDeduper.run(cacheKey, async () => {
+    const cachedInside = getCached<T>(cacheKey);
+    if (cachedInside !== null) {
       return {
-        data: json,
+        data: cachedInside,
         status: {
           source: sourceName,
           ok: true,
-          statusCode: resp.status,
-          latencyMs: Date.now() - started,
-          cached: false,
+          statusCode: 200,
+          latencyMs: 0,
+          cached: true,
         },
       };
-    } catch (err) {
-      clearTimeout(timer);
-      lastError =
-        err instanceof Error && err.name === 'AbortError'
-          ? `${sourceName} timed out after 8s`
-          : err instanceof Error
-            ? err.message
-            : 'Network request failed';
-      if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, 250));
-        continue;
+    }
+
+    let lastError = 'Unknown upstream error';
+    let lastCode: number | undefined;
+    let rateLimited = false;
+    let shouldTripBreaker = false;
+    const started = Date.now();
+
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+      try {
+        const resp = await fetch(url, {
+          ...init,
+          signal: controller.signal,
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'ToxicologyArchiveLab/1.0',
+            ...(init.headers || {}),
+          },
+        });
+        clearTimeout(timer);
+        lastCode = resp.status;
+
+        if (resp.status === 429) {
+          rateLimited = true;
+          shouldTripBreaker = true;
+          lastError = `${sourceName} rate limit reached (429).`;
+          break;
+        }
+
+        if (!resp.ok) {
+          lastError = `${sourceName} returned HTTP ${resp.status}`;
+          if (resp.status >= 500) {
+            shouldTripBreaker = true;
+            if (attempt < retries) {
+              await new Promise((r) => setTimeout(r, 250));
+              continue;
+            }
+          }
+          break;
+        }
+
+        const json = (await resp.json()) as T;
+        sourceCircuitBreaker.recordSuccess(sourceName);
+        setCached(cacheKey, json);
+        return {
+          data: json,
+          status: {
+            source: sourceName,
+            ok: true,
+            statusCode: resp.status,
+            latencyMs: Date.now() - started,
+            cached: false,
+          },
+        };
+      } catch (err) {
+        clearTimeout(timer);
+        shouldTripBreaker = true;
+        lastError =
+          err instanceof Error && err.name === 'AbortError'
+            ? `${sourceName} timed out after 8s`
+            : err instanceof Error
+              ? sanitizeErrorMessage(err.message)
+              : 'Network request failed';
+        if (attempt < retries) {
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
       }
     }
-  }
 
-  return {
-    data: null,
-    status: {
-      source: sourceName,
-      ok: false,
-      statusCode: lastCode,
-      latencyMs: Date.now() - started,
-      cached: false,
-      rateLimited,
-      error: lastError,
-    },
-  };
+    if (shouldTripBreaker) {
+      sourceCircuitBreaker.recordFailure(sourceName);
+    }
+
+    return {
+      data: null,
+      status: {
+        source: sourceName,
+        ok: false,
+        statusCode: lastCode,
+        latencyMs: Date.now() - started,
+        cached: false,
+        rateLimited,
+        error: sanitizeErrorMessage(lastError),
+      },
+    };
+  });
 }
 
 function isPrivateIp(ip: string): boolean {
@@ -262,6 +330,18 @@ const COINGECKO_PLATFORM_MAP: Record<string, string> = {
   bsc: 'binance-smart-chain',
   polygon: 'polygon-pos',
   optimism: 'optimistic-ethereum',
+  avalanche: 'avalanche',
+};
+
+const BIRDEYE_CHAIN_MAP: Record<string, string> = {
+  solana: 'solana',
+  ethereum: 'ethereum',
+  eth: 'ethereum',
+  bsc: 'bsc',
+  base: 'base',
+  arbitrum: 'arbitrum',
+  polygon: 'polygon',
+  optimism: 'optimism',
   avalanche: 'avalanche',
 };
 
@@ -502,8 +582,11 @@ function buildDeterministicRecapServer(summaryPayload: Record<string, unknown>):
 export function createLabRouter(): Router {
   const router = express.Router();
 
+  // Apply generous burst rate limit on stage sub-endpoints so 5 stages x 20 scans succeed smoothly
+  router.use('/stage', stageRateLimiter.middleware());
+
   // Resolve any input (contract, ticker, X handle, DexScreener/Pump.fun URL) to candidate pairs
-  router.get('/resolve', async (req, res) => {
+  router.get('/resolve', scanRateLimiter.middleware(), async (req, res) => {
     const rawQ = String(req.query.q || '').trim();
     if (!rawQ || rawQ.length > 200) {
       return res.status(400).json({ error: 'Provide a valid contract address, ticker, handle, or URL.' });
@@ -552,6 +635,22 @@ export function createLabRouter(): Router {
       pair?: DexScreenerPairRaw | null;
     }>('DexScreener', endpoint);
 
+    if (status.rateLimited) {
+      return res.status(429).json({
+        error: status.error || 'DexScreener rate limit reached. Wait a moment and retry.',
+        code: 'RATE_LIMITED',
+        sourceStatus: status,
+      });
+    }
+
+    if (!status.ok && !data) {
+      return res.status(502).json({
+        error: status.error || 'Unable to reach DexScreener upstream resolver.',
+        code: 'UPSTREAM_ERROR',
+        sourceStatus: status,
+      });
+    }
+
     // Fallback to tokens search if dexscreener link was actually a token address rather than pair address
     let rawPairs: DexScreenerPairRaw[] = [];
     if (data?.pairs && Array.isArray(data.pairs)) {
@@ -563,6 +662,13 @@ export function createLabRouter(): Router {
         'DexScreener',
         `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(dexMatch[2])}`,
       );
+      if (fallback.status.rateLimited) {
+        return res.status(429).json({
+          error: fallback.status.error || 'DexScreener rate limit reached. Wait a moment and retry.',
+          code: 'RATE_LIMITED',
+          sourceStatus: fallback.status,
+        });
+      }
       if (fallback.data?.pairs) rawPairs = fallback.data.pairs;
     }
 
@@ -1063,6 +1169,7 @@ export function createLabRouter(): Router {
         : `https://dexscreener.com/${chainId}/${address}`;
     let topHolders: { address: string; pct: number; isInsider?: boolean }[] = [];
     let extraProviderUsed: string | null = null;
+    let liquidityOhlc: LiquidityOhlcSnapshot | null = null;
 
     if (chainId === 'solana') {
       const rugUrl = `https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(address)}/report`;
@@ -1100,13 +1207,15 @@ export function createLabRouter(): Router {
         }
       }
 
-      // Optional Helius or Birdeye holder telemetry if configured
-      if (process.env.BIRDEYE_API_KEY) {
+      const birdeyeKey = process.env.BIRDEYE_API_KEY;
+      const heliusKey = process.env.HELIUS_API_KEY;
+
+      if (birdeyeKey) {
         const beUrl = `https://public-api.birdeye.so/defi/token_overview?address=${encodeURIComponent(address)}`;
         const beRes = await fetchJsonWithRetry<{ data?: { holder?: number } }>(
           'Birdeye',
           beUrl,
-          { headers: { 'X-API-KEY': process.env.BIRDEYE_API_KEY } },
+          { headers: { 'X-API-KEY': birdeyeKey, 'x-chain': 'solana' } },
           0,
         );
         sources.push(beRes.status);
@@ -1116,8 +1225,8 @@ export function createLabRouter(): Router {
           holderSourceName = 'Birdeye';
           holderSourceUrl = `https://birdeye.so/token/${address}?chain=solana`;
         }
-      } else if (process.env.HELIUS_API_KEY) {
-        const heliusUrl = `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(process.env.HELIUS_API_KEY)}`;
+      } else if (heliusKey) {
+        const heliusUrl = `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`;
         const hRes = await fetchJsonWithRetry<{ result?: { value?: unknown[] } }>(
           'Helius',
           heliusUrl,
@@ -1182,6 +1291,78 @@ export function createLabRouter(): Router {
       }
     }
 
+    // Optional Birdeye v3 historical Liquidity OHLC telemetry (pair endpoint)
+    const birdeyeKey = process.env.BIRDEYE_API_KEY;
+    const birdeyeChain = BIRDEYE_CHAIN_MAP[chainId];
+    const resolvedPairAddress = targetPair?.pairAddress || pairAddress;
+    if (birdeyeKey && birdeyeChain && resolvedPairAddress) {
+      const ohlcUrl = `https://public-api.birdeye.so/defi/v3/liquidity/ohlc/pair?address=${encodeURIComponent(resolvedPairAddress)}&direction=back&count=24`;
+      const ohlcRes = await fetchJsonWithRetry<{
+        data?: {
+          items?: {
+            o?: number;
+            h?: number;
+            l?: number;
+            c?: number;
+            open?: number;
+            high?: number;
+            low?: number;
+            close?: number;
+            unix_time?: number;
+            unixTime?: number;
+          }[];
+        };
+      }>(
+        'Birdeye Liquidity OHLC',
+        ohlcUrl,
+        {
+          headers: {
+            'X-API-KEY': birdeyeKey,
+            'x-chain': birdeyeChain,
+          },
+        },
+        0,
+      );
+      sources.push(ohlcRes.status);
+
+      const rawItems = ohlcRes.data?.data?.items || [];
+      const candles: BirdeyeLiquidityOhlcCandle[] = rawItems
+        .map((item) => ({
+          unixTime: Number(item.unix_time ?? item.unixTime ?? 0),
+          open: Number(item.o ?? item.open ?? 0),
+          high: Number(item.h ?? item.high ?? 0),
+          low: Number(item.l ?? item.low ?? 0),
+          close: Number(item.c ?? item.close ?? 0),
+        }))
+        .filter((c) => c.unixTime > 0 && Number.isFinite(c.close))
+        .sort((a, b) => a.unixTime - b.unixTime);
+
+      if (candles.length > 0) {
+        const firstOpen = candles[0].open > 0 ? candles[0].open : candles[0].close;
+        const latestClose = candles[candles.length - 1].close;
+        const highUsd = Math.max(...candles.map((c) => c.high || c.close));
+        const lowUsd = Math.min(...candles.map((c) => c.low || c.close));
+        const changePct =
+          firstOpen > 0 ? Number((((latestClose - firstOpen) / firstOpen) * 100).toFixed(2)) : null;
+
+        liquidityOhlc = {
+          chain: birdeyeChain,
+          pairAddress: resolvedPairAddress,
+          candles,
+          latestCloseUsd: Number.isFinite(latestClose) ? latestClose : null,
+          highUsd: Number.isFinite(highUsd) ? highUsd : null,
+          lowUsd: Number.isFinite(lowUsd) ? lowUsd : null,
+          changePct,
+          sourceUrl: `https://birdeye.so/token/${address}?chain=${birdeyeChain}`,
+        };
+        if (!extraProviderUsed) {
+          extraProviderUsed = 'Birdeye v3';
+        }
+      }
+    } else if (!birdeyeKey && birdeyeChain) {
+      console.warn('[Lab Stage 3] BIRDEYE_API_KEY not configured; skipping Birdeye v3 liquidity OHLC.');
+    }
+
     const anySourceOk = sources.some((s) => s.ok);
     if (!anySourceOk) {
       return res.json({
@@ -1219,6 +1400,7 @@ export function createLabRouter(): Router {
       holderSourceUrl,
       topHolders,
       extraProviderUsed,
+      liquidityOhlc,
     };
 
     const refUrl = targetPair?.url || `https://dexscreener.com/${chainId}/${address}`;
@@ -1269,6 +1451,28 @@ export function createLabRouter(): Router {
             : `https://gopluslabs.io/`,
       },
     ];
+
+    if (liquidityOhlc) {
+      const sharpDrop = liquidityOhlc.changePct !== null && liquidityOhlc.changePct <= -35;
+      findings.push({
+        id: `s3_be_ohlc_${Date.now()}`,
+        stage: 3,
+        timestamp: ts,
+        severity: sharpDrop ? 'FLAG' : 'INFO',
+        label: 'Birdeye liquidity OHLC',
+        summary: `${liquidityOhlc.candles.length} candles (${liquidityOhlc.chain}) · Low ${formatCompactUsdServer(liquidityOhlc.lowUsd)} / High ${formatCompactUsdServer(liquidityOhlc.highUsd)}${liquidityOhlc.changePct !== null ? ` · Window delta ${liquidityOhlc.changePct > 0 ? '+' : ''}${liquidityOhlc.changePct}%` : ''}`,
+        rawValue: JSON.stringify({
+          pairAddress: liquidityOhlc.pairAddress,
+          candleCount: liquidityOhlc.candles.length,
+          lowUsd: liquidityOhlc.lowUsd,
+          highUsd: liquidityOhlc.highUsd,
+          latestCloseUsd: liquidityOhlc.latestCloseUsd,
+          changePct: liquidityOhlc.changePct,
+        }),
+        sourceName: 'Birdeye Liquidity OHLC v3',
+        sourceUrl: liquidityOhlc.sourceUrl,
+      });
+    }
 
     return res.json({
       stage: 3,
@@ -1534,13 +1738,18 @@ export function createLabRouter(): Router {
       ? `https://x.com/${encodeURIComponent(detectedXHandle)}`
       : null;
 
-    const xConfigured = Boolean(process.env.X_BEARER_TOKEN);
+    const xBearerToken = process.env.X_BEARER_TOKEN;
+    const xConfigured = Boolean(xBearerToken);
     let xPosts: XPostItem[] = [];
     let xAccount: XAccountSnapshot | null = null;
     let xError: string | undefined;
 
-    if (xConfigured && process.env.X_BEARER_TOKEN) {
-      const xHeaders = { Authorization: `Bearer ${process.env.X_BEARER_TOKEN}` };
+    if (!xBearerToken) {
+      console.warn('[Lab Stage 5] X_BEARER_TOKEN not configured; returning X search fallback links.');
+    }
+
+    if (xConfigured && xBearerToken) {
+      const xHeaders = { Authorization: `Bearer ${xBearerToken}` };
       const searchEndpoint = `https://api.twitter.com/2/tweets/search/recent?query=${encodeURIComponent(
         `(${tokenSymbol || tokenName} OR ${address}) -is:retweet lang:en`,
       )}&max_results=10&tweet.fields=created_at,public_metrics&expansions=author_id&user.fields=username,name`;
@@ -1697,7 +1906,7 @@ export function createLabRouter(): Router {
   });
 
   // Optional neutral 3-sentence Gemini recap with 3 retries (2s, 4s, 8s) and deterministic fallback
-  router.post('/recap', async (req, res) => {
+  router.post('/recap', scanRateLimiter.middleware(), async (req, res) => {
     const { summaryPayload } = req.body ?? {};
     if (!summaryPayload || typeof summaryPayload !== 'object') {
       return res.status(400).json({
@@ -1713,7 +1922,7 @@ export function createLabRouter(): Router {
     const apiKey = process.env.GEMINI_API_KEY;
 
     if (!apiKey) {
-      console.error('[Lab Recap] GEMINI_API_KEY is not configured; returning deterministic template recap.');
+      console.warn('[Lab Recap] GEMINI_API_KEY is not configured; returning deterministic template recap.');
       return res.json({
         ok: false,
         message: 'Summary temporarily unavailable. Retry',
@@ -1758,6 +1967,101 @@ export function createLabRouter(): Router {
       ok: false,
       message: 'Summary temporarily unavailable. Retry',
       recap: deterministicRecap,
+    });
+  });
+
+  // Real numeric telemetry lookup for 3-Step "Auto-suggest from data" (DexScreener + DeFiLlama free APIs)
+  router.get('/protocol-metrics', scanRateLimiter.middleware(), async (req, res) => {
+    const rawQ = String(req.query.q || '').trim();
+    if (!rawQ || rawQ.length > 120) {
+      return res.status(400).json({ error: 'Provide a protocol name, ticker, or token contract.' });
+    }
+
+    const isAddress =
+      /^0x[a-fA-F0-9]{40}$/.test(rawQ) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(rawQ);
+    const dexUrl = isAddress
+      ? `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(rawQ)}`
+      : `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(rawQ.replace(/^\$/, ''))}`;
+
+    const dexRes = await fetchJsonWithRetry<{ pairs?: DexScreenerPairRaw[] | null }>(
+      'DexScreener',
+      dexUrl,
+    );
+
+    const bestPair = (dexRes.data?.pairs || [])
+      .filter((p) => p.baseToken?.address)
+      .sort((a, b) => Number(b.liquidity?.usd || 0) - Number(a.liquidity?.usd || 0))[0] ?? null;
+
+    // Optional DeFiLlama protocol TVL + daily fees lookup (free, no key)
+    let llamaTvlUsd: number | null = null;
+    let llamaDailyFeesUsd: number | null = null;
+    let llamaProtocolName: string | null = null;
+
+    const protocolsRes = await fetchJsonWithRetry<
+      { name?: string; slug?: string; symbol?: string; tvl?: number }[]
+    >('DeFiLlama Protocols', 'https://api.llama.fi/protocols', {}, 0);
+
+    const norm = rawQ.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const matchedProtocol = (protocolsRes.data || []).find((p) => {
+      const pName = (p.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const pSlug = (p.slug || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const pSym = (p.symbol || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      return (
+        (norm.length >= 2 && (pName === norm || pSlug === norm || pSym === norm)) ||
+        (norm.length >= 4 && pName.startsWith(norm))
+      );
+    });
+
+    if (matchedProtocol?.slug) {
+      llamaProtocolName = matchedProtocol.name || matchedProtocol.slug;
+      if (typeof matchedProtocol.tvl === 'number' && Number.isFinite(matchedProtocol.tvl)) {
+        llamaTvlUsd = matchedProtocol.tvl;
+      }
+      const feesRes = await fetchJsonWithRetry<{ total24h?: number | null }>(
+        'DeFiLlama Fees',
+        `https://api.llama.fi/summary/fees/${encodeURIComponent(matchedProtocol.slug)}?dataType=dailyFees`,
+        {},
+        0,
+      );
+      if (typeof feesRes.data?.total24h === 'number' && Number.isFinite(feesRes.data.total24h)) {
+        llamaDailyFeesUsd = feesRes.data.total24h;
+      }
+    }
+
+    const liquidityUsd = bestPair ? Number(bestPair.liquidity?.usd || 0) : null;
+    const volume24hUsd = bestPair ? Number(bestPair.volume?.h24 || 0) : null;
+    const fdv = bestPair && typeof bestPair.fdv === 'number' ? bestPair.fdv : null;
+    const marketCap = bestPair && typeof bestPair.marketCap === 'number' ? bestPair.marketCap : null;
+    const volumeToLiquidityRatio =
+      liquidityUsd !== null && liquidityUsd > 0 && volume24hUsd !== null
+        ? Number((volume24hUsd / liquidityUsd).toFixed(2))
+        : null;
+    const floatRatioPct =
+      fdv && fdv > 0 && marketCap && marketCap > 0
+        ? Math.min(100, Number(((marketCap / fdv) * 100).toFixed(1)))
+        : null;
+    const annualizedFeeYieldPct =
+      llamaDailyFeesUsd !== null && llamaTvlUsd !== null && llamaTvlUsd > 0
+        ? Number((((llamaDailyFeesUsd * 365) / llamaTvlUsd) * 100).toFixed(2))
+        : null;
+
+    return res.json({
+      ok: Boolean(bestPair || llamaTvlUsd !== null || llamaDailyFeesUsd !== null),
+      query: rawQ,
+      matchedName: bestPair?.baseToken?.name || llamaProtocolName || rawQ,
+      chainId: bestPair?.chainId || null,
+      address: bestPair?.baseToken?.address || null,
+      pairAddress: bestPair?.pairAddress || null,
+      liquidityUsd,
+      volume24hUsd,
+      volumeToLiquidityRatio,
+      fdv,
+      marketCap,
+      floatRatioPct,
+      tvlUsd: llamaTvlUsd,
+      dailyFeesUsd: llamaDailyFeesUsd,
+      annualizedFeeYieldPct,
+      sources: [dexRes.status, protocolsRes.status],
     });
   });
 

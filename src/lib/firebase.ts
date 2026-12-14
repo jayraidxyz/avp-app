@@ -3,6 +3,9 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/
 import { doc, getDocFromServer, getFirestore, setLogLevel } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+// Security note: No private third-party API keys (Gemini, Birdeye, X, News) are stored in client code.
+// Any private keys must be read solely from environment variables and moved behind a server route (/api/*) before public launch.
+// The Firebase client config above is public-by-design and gated by firestore.rules + Firebase Auth.
 setLogLevel('error');
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);

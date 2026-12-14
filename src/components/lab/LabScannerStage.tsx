@@ -1,5 +1,13 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Compass, Orbit, ShieldAlert } from 'lucide-react';
+import React, { Component, Suspense, lazy, useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  Orbit,
+  Pause,
+  ShieldAlert,
+} from 'lucide-react';
 import { CrownIcon } from '../ui/CrownIcon';
 import type { CameraPreset } from './LabScanner3D';
 
@@ -17,52 +25,176 @@ interface LabScannerStageProps {
   onOpenGuide?: () => void;
 }
 
-function shouldUseFlatFallback(): boolean {
-  if (typeof window === 'undefined') return true;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true;
-  if (!('WebGLRenderingContext' in window)) return true;
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    return !gl;
-  } catch {
-    return true;
+const STAGE_TRACKER_STEPS = [
+  { num: 1, label: '01 Identity' },
+  { num: 2, label: '02 Contract Safety' },
+  { num: 3, label: '03 Liquidity & Holders' },
+  { num: 4, label: '04 Market Activity' },
+  { num: 5, label: '05 Narrative & Links' },
+];
+
+class WebGLErrorBoundary extends Component<
+  { onError: () => void; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(): void {
+    this.props.onError();
+  }
+
+  render(): React.ReactNode {
+    if (this.state.hasError) return null;
+    return this.props.children;
   }
 }
 
-const FlatScannerFallback: React.FC<{ completedStages: number; activeStage: number }> = ({
-  completedStages,
-  activeStage,
-}) => {
+function detectEnvironment(): {
+  useFlat2D: boolean;
+  reason: string;
+  isSoftwareGl: boolean;
+} {
+  if (typeof window === 'undefined') {
+    return { useFlat2D: true, reason: 'Static 2D Stage Tracker', isSoftwareGl: true };
+  }
+
+  const isMobileWidth = window.matchMedia?.('(max-width: 767px)').matches ?? false;
+  const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const isMobileUa = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+    navigator.userAgent || '',
+  );
+
+  if (isMobileWidth || (isCoarsePointer && isMobileUa)) {
+    return {
+      useFlat2D: true,
+      reason: 'Static 2D stage tracker active (mobile power-saver mode)',
+      isSoftwareGl: false,
+    };
+  }
+
+  const cores = navigator.hardwareConcurrency || 8;
+  const mem = (navigator as { deviceMemory?: number }).deviceMemory;
+  if (cores <= 2 || (typeof mem === 'number' && mem <= 2)) {
+    return {
+      useFlat2D: true,
+      reason: 'Static 2D stage tracker active (low-memory device detected)',
+      isSoftwareGl: false,
+    };
+  }
+
+  if (!('WebGLRenderingContext' in window)) {
+    return {
+      useFlat2D: true,
+      reason: 'Static 2D stage tracker active (WebGL unavailable)',
+      isSoftwareGl: true,
+    };
+  }
+
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) {
+      return {
+        useFlat2D: true,
+        reason: 'Static 2D stage tracker active (WebGL context unavailable)',
+        isSoftwareGl: true,
+      };
+    }
+
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+
+    const software = /SwiftShader|llvmpipe|softpipe|Software|Basic Render|WARP/i.test(gpu);
+    return {
+      useFlat2D: false,
+      reason: '',
+      isSoftwareGl: software,
+    };
+  } catch {
+    return {
+      useFlat2D: true,
+      reason: 'Static 2D stage tracker active (WebGL initialization blocked)',
+      isSoftwareGl: true,
+    };
+  }
+}
+
+const Static2DStageTracker: React.FC<{
+  completedStages: number;
+  activeStage: number;
+  reason: string;
+}> = ({ completedStages, activeStage, reason }) => {
   const rings = [5, 4, 3, 2, 1];
   return (
-    <div className="w-full h-full flex flex-col items-center justify-center relative red-grid-bg p-6">
-      <div className="relative w-56 h-56 sm:w-64 sm:h-64 flex items-center justify-center">
-        {rings.map((stageNum) => {
-          const done = stageNum <= completedStages;
-          const active = stageNum === activeStage && !done;
-          const sizePct = 36 + stageNum * 12;
-          return (
-            <div
-              key={stageNum}
-              style={{ width: `${sizePct}%`, height: `${sizePct}%` }}
-              className={`absolute rounded-full border-2 transition-colors duration-200 ${
-                done
-                  ? 'border-white shadow-[0_0_14px_rgba(255,255,255,0.4)]'
-                  : active
-                    ? 'border-[#E10000] shadow-[0_0_18px_rgba(225,0,0,0.55)]'
-                    : 'border-[#2A2A2A]'
-              }`}
-            />
-          );
-        })}
-        <div className="relative z-10 w-16 h-16 rounded-full bg-[#161616] border-2 border-[#E10000] flex items-center justify-center shadow-[0_0_24px_rgba(225,0,0,0.45)]">
-          <CrownIcon className="w-7 h-7" glow />
+    <div className="w-full h-full flex flex-col items-center justify-center relative red-grid-bg p-4 sm:p-6 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center w-full max-w-xl">
+        <div className="sm:col-span-5 flex items-center justify-center">
+          <div className="relative w-36 h-36 sm:w-44 sm:h-44 flex items-center justify-center">
+            {rings.map((stageNum) => {
+              const done = stageNum <= completedStages;
+              const active = stageNum === activeStage && !done;
+              const sizePct = 36 + stageNum * 12;
+              return (
+                <div
+                  key={stageNum}
+                  style={{ width: `${sizePct}%`, height: `${sizePct}%` }}
+                  className={`absolute rounded-full border-2 ${
+                    done
+                      ? 'border-white shadow-[0_0_12px_rgba(255,255,255,0.35)]'
+                      : active
+                        ? 'border-[#E10000] shadow-[0_0_16px_rgba(225,0,0,0.55)]'
+                        : 'border-[#2A2A2A]'
+                  }`}
+                />
+              );
+            })}
+            <div className="relative z-10 w-14 h-14 rounded-full bg-[#161616] border-2 border-[#E10000] flex items-center justify-center shadow-[0_0_20px_rgba(225,0,0,0.45)]">
+              <CrownIcon className="w-6 h-6" glow />
+            </div>
+          </div>
         </div>
+
+        <ol className="sm:col-span-7 space-y-2 w-full" aria-label="5-stage scan tracker">
+          {STAGE_TRACKER_STEPS.map((step) => {
+            const done = step.num <= completedStages;
+            const active = step.num === activeStage && !done;
+            return (
+              <li
+                key={step.num}
+                className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs font-mono-handle ${
+                  done
+                    ? 'bg-[#161616] border-white/40 text-white'
+                    : active
+                      ? 'bg-[#E10000]/15 border-[#E10000] text-white'
+                      : 'bg-[#0E0E0E] border-[#2A2A2A] text-[#B3B3B3]'
+                }`}
+              >
+                <span className="font-heading font-bold">{step.label}</span>
+                <span className="inline-flex items-center gap-1">
+                  {done ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                      <span className="text-emerald-300">DONE</span>
+                    </>
+                  ) : active ? (
+                    <span className="text-[#FF554A] font-bold">ACTIVE</span>
+                  ) : (
+                    <span>QUEUED</span>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
       </div>
-      <span className="mt-2 text-xs text-[#A3A3A3]">
-        2D ring scanner active (low-power / reduced-motion mode)
-      </span>
+
+      <span className="text-xs text-[#B3B3B3] text-center">{reason}</span>
     </div>
   );
 };
@@ -84,9 +216,61 @@ export const LabScannerStage: React.FC<LabScannerStageProps> = ({
   const [turnDirection, setTurnDirection] = useState<-1 | 1>(1);
   const [autoOrbit, setAutoOrbit] = useState(true);
   const [useFallback, setUseFallback] = useState(false);
+  const [fallbackReason, setFallbackReason] = useState(
+    'Static 2D stage tracker active',
+  );
+  const [isSoftwareGl, setIsSoftwareGl] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [isTabVisible, setIsTabVisible] = useState(
+    typeof document !== 'undefined' ? document.visibilityState === 'visible' : true,
+  );
+  const [isInViewport, setIsInViewport] = useState(true);
+
+  const stageContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setUseFallback(shouldUseFlatFallback());
+    const env = detectEnvironment();
+    setUseFallback(env.useFlat2D);
+    setFallbackReason(env.reason || 'Static 2D stage tracker active');
+    setIsSoftwareGl(env.isSoftwareGl);
+
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      setReducedMotion(motionQuery.matches);
+      const onMotionChange = (e: MediaQueryListEvent) => {
+        setReducedMotion(e.matches);
+      };
+      motionQuery.addEventListener('change', onMotionChange);
+      return () => motionQuery.removeEventListener('change', onMotionChange);
+    }
+    return undefined;
+  }, []);
+
+  // Pause WebGL rendering when browser tab is hidden
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibility = () => {
+      setIsTabVisible(document.visibilityState === 'visible');
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  // Pause WebGL rendering when the canvas container is scrolled off-screen
+  useEffect(() => {
+    const el = stageContainerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) {
+          setIsInViewport(entry.isIntersecting);
+        }
+      },
+      { threshold: 0.05 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
 
   const handlePreset = (preset: CameraPreset) => {
@@ -99,30 +283,54 @@ export const LabScannerStage: React.FC<LabScannerStageProps> = ({
     setTurnVersion((v) => v + 1);
   };
 
+  const handleWebGLFailure = () => {
+    setUseFallback(true);
+    setFallbackReason('Static 2D stage tracker active (WebGL context lost or failed)');
+  };
+
+  const isPaused = !isTabVisible || !isInViewport;
+
   return (
     <div className="space-y-4">
-      {/* 3D Viewport Frame */}
-      <div className="relative w-full h-[340px] sm:h-[400px] lg:h-[430px] rounded-[20px] overflow-hidden border-[1.5px] border-[#2A2A2A] bg-[#050505]">
+      {/* 3D Viewport / Static 2D Stage Tracker Frame */}
+      <div
+        ref={stageContainerRef}
+        className="relative w-full min-h-[340px] sm:h-[400px] lg:h-[430px] rounded-[20px] overflow-hidden border-[1.5px] border-[#2A2A2A] bg-[#050505]"
+      >
         {useFallback ? (
-          <FlatScannerFallback completedStages={completedStages} activeStage={activeStage} />
+          <Static2DStageTracker
+            completedStages={completedStages}
+            activeStage={activeStage}
+            reason={fallbackReason}
+          />
         ) : (
-          <Suspense
-            fallback={
-              <div className="w-full h-full flex items-center justify-center bg-[#050505]">
-                <FlatScannerFallback completedStages={completedStages} activeStage={activeStage} />
-              </div>
-            }
-          >
-            <LazyLabScanner3D
-              completedStages={completedStages}
-              activeStage={activeStage}
-              cameraPreset={cameraPreset}
-              presetVersion={presetVersion}
-              turnVersion={turnVersion}
-              turnDirection={turnDirection}
-              autoOrbit={autoOrbit}
-            />
-          </Suspense>
+          <WebGLErrorBoundary onError={handleWebGLFailure}>
+            <Suspense
+              fallback={
+                <div className="w-full h-full flex items-center justify-center bg-[#050505]">
+                  <Static2DStageTracker
+                    completedStages={completedStages}
+                    activeStage={activeStage}
+                    reason="Loading 3D scanner..."
+                  />
+                </div>
+              }
+            >
+              <LazyLabScanner3D
+                completedStages={completedStages}
+                activeStage={activeStage}
+                cameraPreset={cameraPreset}
+                presetVersion={presetVersion}
+                turnVersion={turnVersion}
+                turnDirection={turnDirection}
+                autoOrbit={autoOrbit}
+                isPaused={isPaused}
+                reducedMotion={reducedMotion}
+                isSoftwareGl={isSoftwareGl}
+                onWebGLFailure={handleWebGLFailure}
+              />
+            </Suspense>
+          </WebGLErrorBoundary>
         )}
 
         {/* Top-Left Stage Pill + Top-Right 3D Controls Guide */}
@@ -135,8 +343,14 @@ export const LabScannerStage: React.FC<LabScannerStageProps> = ({
           </div>
 
           <div className="flex items-center gap-2 pointer-events-auto">
-            {!useFallback && (
-              <span className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-full bg-black/55 border border-white/10 text-[11px] font-mono-handle text-[#D4D4D4]">
+            {!useFallback && reducedMotion && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0E0E0E]/95 border border-[#2A2A2A] text-xs font-mono-handle text-[#D4D4D4]">
+                <Pause className="w-3.5 h-3.5 text-[#FF554A]" />
+                <span>Rotation paused</span>
+              </span>
+            )}
+            {!useFallback && !reducedMotion && (
+              <span className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-full bg-black/75 border border-white/15 text-xs font-mono-handle text-[#D4D4D4]">
                 Drag 360° · Scroll to zoom
               </span>
             )}
@@ -144,7 +358,7 @@ export const LabScannerStage: React.FC<LabScannerStageProps> = ({
               <button
                 type="button"
                 onClick={onOpenGuide}
-                aria-label="Open 3D & App Navigation Guide"
+                aria-label="Open 3D and App Navigation Guide"
                 className="min-h-[44px] px-3 rounded-full bg-[#0E0E0E]/95 border border-[#2A2A2A] hover:border-[#E10000] text-xs font-heading font-bold text-white flex items-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
               >
                 <Compass className="w-3.5 h-3.5 text-[#FF554A]" />
@@ -154,7 +368,7 @@ export const LabScannerStage: React.FC<LabScannerStageProps> = ({
           </div>
         </div>
 
-        {/* 3D Directional Camera Controls Dock (Turn Left, Overview, Core, Top, Turn Right, Auto-Orbit) */}
+        {/* 3D Directional Camera Controls Dock */}
         {!useFallback && (
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2 bg-[#0E0E0E]/95 border-[1.5px] border-[#2A2A2A] rounded-full px-2 py-1.5 flex items-center gap-1 max-w-[calc(100%-16px)] overflow-x-auto">
             <button
@@ -175,7 +389,7 @@ export const LabScannerStage: React.FC<LabScannerStageProps> = ({
                 className={`min-h-[44px] px-3 rounded-full text-xs font-heading font-bold capitalize whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] ${
                   cameraPreset === preset
                     ? 'bg-white text-[#050505]'
-                    : 'bg-[#161616] text-[#A3A3A3] hover:text-white border border-[#2A2A2A]'
+                    : 'bg-[#161616] text-[#B3B3B3] hover:text-white border border-[#2A2A2A]'
                 }`}
               >
                 {preset}
@@ -194,16 +408,18 @@ export const LabScannerStage: React.FC<LabScannerStageProps> = ({
 
             <button
               type="button"
+              disabled={reducedMotion}
               onClick={() => setAutoOrbit((prev) => !prev)}
-              aria-pressed={autoOrbit}
-              className={`min-h-[44px] px-3 rounded-full text-xs font-heading font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] ${
-                autoOrbit
+              aria-pressed={autoOrbit && !reducedMotion}
+              title={reducedMotion ? 'Paused by prefers-reduced-motion' : 'Toggle auto-orbit'}
+              className={`min-h-[44px] px-3 rounded-full text-xs font-heading font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] ${
+                autoOrbit && !reducedMotion
                   ? 'bg-[#E10000] text-white'
-                  : 'bg-[#161616] text-[#A3A3A3] hover:text-white border border-[#2A2A2A]'
+                  : 'bg-[#161616] text-[#B3B3B3] hover:text-white border border-[#2A2A2A]'
               }`}
             >
               <Orbit className="w-3.5 h-3.5" />
-              <span>Orbit</span>
+              <span>{reducedMotion ? 'Paused' : 'Orbit'}</span>
             </button>
           </div>
         )}
@@ -240,23 +456,23 @@ export const LabScannerStage: React.FC<LabScannerStageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-          <span className="text-[#A3A3A3]">
+          <span className="text-[#B3B3B3]">
             Scan completion progress (informational telemetry)
           </span>
           {(scanFinished || failedSources.length > 0) && (
-            <div className="flex flex-wrap items-center gap-2.5 font-mono-handle">
+            <div className="flex flex-wrap items-center gap-2 font-mono-handle">
               <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs ${
                   failedSources.length > 0 || dataCoverageCount < 5
                     ? 'bg-[#E10000]/15 border-[#E10000]/60 text-[#FF554A]'
                     : 'bg-[#161616] border-[#2A2A2A] text-white'
                 }`}
               >
                 <span>Data Coverage:</span>
-                <strong>{dataCoverageCount}/5 sources responded</strong>
+                <strong>{dataCoverageCount}/5 sources</strong>
               </span>
               {scanFinished && (
-                <span className="text-white flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#161616] border border-[#2A2A2A] text-[11px]">
+                <span className="text-white flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#161616] border border-[#2A2A2A] text-xs">
                   <ShieldAlert className="w-3.5 h-3.5 text-[#FF554A]" />
                   Flags Observed: <strong className="text-[#FF554A]">{flagsObservedCount}</strong>
                 </span>

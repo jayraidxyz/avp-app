@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Bookmark,
   Compass,
+  FileImage,
   RefreshCw,
   Search,
   Sparkles,
@@ -26,13 +28,20 @@ import {
   formatUsd,
   parseLabInput,
 } from '../utils/labParser';
+import type { ScanResult } from '../types/screening';
+import { scanResultStore, trackRecordStore } from '../lib/storage';
+import { buildScanResultFromStages } from '../utils/labScanner';
+import { updateScanMetaTags } from '../utils/metaTags';
 import { ClayCard } from '../components/ui/ClayCard';
 import { CrownIcon } from '../components/ui/CrownIcon';
 import { ActionButton } from '../components/ui/ActionButton';
 import { MascotMoment } from '../components/ui/MascotMoment';
+import { VerdictBadge } from '../components/ui/VerdictBadge';
+import { VerdictFooter } from '../components/ui/VerdictFooter';
 import { LabScannerStage } from '../components/lab/LabScannerStage';
 import { DiagnosticsTerminal } from '../components/lab/DiagnosticsTerminal';
 import { NewsAndXPanel } from '../components/lab/NewsAndXPanel';
+import { ReportCardModal } from '../components/lab/ReportCardModal';
 
 const WATCHLIST_KEY = 'toxicology_lab_watchlist_v1';
 
@@ -56,14 +65,26 @@ const STAGE_TITLES: Record<number, string> = {
 
 interface DiagnosticLabPageProps {
   onOpenGuide?: () => void;
+  deepLinkScanId?: string | null;
+  deepLinkInput?: string | null;
 }
 
-export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuide }) => {
-  const [inputText, setInputText] = useState('');
+export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({
+  onOpenGuide,
+  deepLinkScanId,
+  deepLinkInput,
+}) => {
+  const [inputText, setInputText] = useState(deepLinkInput || '');
   const [resolving, setResolving] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
+  const [resolveErrorKind, setResolveErrorKind] = useState<
+    'empty' | 'invalid' | 'rate_limit' | 'network' | 'api' | null
+  >(null);
+  const [rateLimitCountdown, setRateLimitCountdown] = useState<number>(0);
   const [candidates, setCandidates] = useState<LabCandidatePair[]>([]);
   const [selectedPair, setSelectedPair] = useState<LabCandidatePair | null>(null);
+  const [loadedSavedScan, setLoadedSavedScan] = useState<ScanResult | null>(null);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   const [stage1, setStage1] = useState<StageResponse<Stage1IdentityData> | null>(null);
   const [stage2, setStage2] = useState<StageResponse<Stage2SafetyData> | null>(null);
@@ -83,17 +104,39 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
   const [aiRecapLoading, setAiRecapLoading] = useState(false);
   const [aiRecapError, setAiRecapError] = useState<string | null>(null);
 
+  const [watchlistError, setWatchlistError] = useState<string | null>(null);
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>(() => {
     try {
       const raw = localStorage.getItem(WATCHLIST_KEY);
-      return raw ? (JSON.parse(raw) as WatchlistItem[]) : [];
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as WatchlistItem[]) : [];
     } catch {
       return [];
     }
   });
 
+  const reloadWatchlist = () => {
+    setWatchlistError(null);
+    try {
+      const raw = localStorage.getItem(WATCHLIST_KEY);
+      if (!raw) {
+        setWatchlist([]);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        throw new Error('Malformed watchlist data');
+      }
+      setWatchlist(parsed as WatchlistItem[]);
+    } catch {
+      setWatchlistError('Unable to read Saved Watchlist from local storage.');
+    }
+  };
+
   const scanTokenRef = useRef(0);
   const xHandleHintRef = useRef('');
+  const lastQueryRef = useRef('');
   const parsedInput = useMemo(() => parseLabInput(inputText), [inputText]);
 
   // Network online/offline listeners
@@ -117,6 +160,15 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
     }, 1000);
     return () => window.clearInterval(id);
   }, [lastUpdatedAt]);
+
+  // Live 1s countdown when rate-limited (HTTP 429 + Retry-After)
+  useEffect(() => {
+    if (rateLimitCountdown <= 0) return;
+    const id = window.setInterval(() => {
+      setRateLimitCountdown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [rateLimitCountdown]);
 
   const fetchSingleStage = useCallback(
     async (
@@ -232,33 +284,60 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
 
   const handleSubmit = async (queryOverride?: string) => {
     const queryValue = (queryOverride ?? inputText).trim();
+    lastQueryRef.current = queryValue;
     const parsed = parseLabInput(queryValue);
+    if (!queryValue) {
+      setResolveErrorKind('empty');
+      setResolveError('No target entered. Paste a contract address, ticker, @handle, or DEX link to start.');
+      return;
+    }
     if (!parsed.valid) {
-      setResolveError(parsed.error || 'Enter a valid contract address, ticker, @handle, or URL.');
+      setResolveErrorKind('invalid');
+      setResolveError(parsed.error || 'Invalid address or query. Check the EVM (42 chars) or Solana base58 format.');
       return;
     }
 
     if (isOffline) {
-      setResolveError('You appear to be offline. Reconnect to query live sources.');
+      setResolveErrorKind('network');
+      setResolveError('You appear to be offline. Reconnect to query live sources and retry.');
       return;
     }
 
     xHandleHintRef.current = parsed.kind === 'x_handle' ? parsed.normalized : '';
+    setLoadedSavedScan(null);
     setResolveError(null);
+    setResolveErrorKind(null);
+    setRateLimitCountdown(0);
     setResolving(true);
     setCandidates([]);
 
     try {
       const resp = await fetch(`/api/lab/resolve?q=${encodeURIComponent(queryValue)}`);
       const json = await resp.json();
+      if (resp.status === 429 || json?.code === 'RATE_LIMITED') {
+        const headerRetry = Number(resp.headers.get('Retry-After'));
+        const retrySec = Math.max(
+          1,
+          Number(json?.retryAfterSeconds) || (Number.isFinite(headerRetry) ? headerRetry : 30),
+        );
+        setRateLimitCountdown(retrySec);
+        setResolveErrorKind('rate_limit');
+        setResolveError(
+          json.error || `Rate limit reached (429). Retry available in ${retrySec}s.`,
+        );
+        setResolving(false);
+        return;
+      }
       if (!resp.ok) {
-        setResolveError(json.error || 'Unable to resolve token query.');
+        setResolveErrorKind('api');
+        setResolveError(json.error || 'Unable to resolve token query from upstream source.');
         setResolving(false);
         return;
       }
 
       const found: LabCandidatePair[] = json.candidates || [];
       if (found.length === 0) {
+        setResolveErrorKind('api');
         setResolveError('No matching pairs returned from DexScreener for that input.');
         setResolving(false);
         return;
@@ -270,12 +349,12 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
       if (found.length === 1 || parsed.kind === 'dexscreener_url') {
         runStagesForPair(found[0]);
       } else {
-        // Pre-select highest-liquidity match only if exact address was pasted; for names/tickers let user pick or start after pick
         if (parsed.kind === 'evm_address' || parsed.kind === 'solana_address' || parsed.kind === 'pumpfun_url') {
           runStagesForPair(found[0]);
         }
       }
     } catch {
+      setResolveErrorKind('network');
       setResolveError('Network error resolving target. Check connection and retry.');
       setResolving(false);
     }
@@ -308,6 +387,70 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
   const flagsObservedCount = allFindings.filter((f) => f.severity === 'FLAG').length;
   const scanPercent = (completedStages / 5) * 100;
   const scanFinished = completedStages === 5 && !isScanning;
+
+  const computedScanResult: ScanResult | null = useMemo(() => {
+    if (!scanFinished || !selectedPair) return null;
+    return buildScanResultFromStages({
+      input: inputText.trim() || selectedPair.baseToken.address,
+      chain: selectedPair.chainId,
+      stage1,
+      stage2,
+      stage3,
+      stage4,
+      stage5,
+    });
+  }, [scanFinished, selectedPair, inputText, stage1, stage2, stage3, stage4, stage5]);
+
+  const activeScanResult: ScanResult | null = computedScanResult || loadedSavedScan;
+
+  const savedScanKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (!computedScanResult || !selectedPair) return;
+    const key = `${selectedPair.pairAddress}:${lastUpdatedAt ?? 0}`;
+    if (savedScanKeyRef.current === key) return;
+    savedScanKeyRef.current = key;
+    scanResultStore.append(computedScanResult);
+    void trackRecordStore.logScan(computedScanResult);
+    if (typeof window !== 'undefined') {
+      const nextUrl = `/?scan=${encodeURIComponent(computedScanResult.id)}&input=${encodeURIComponent(
+        computedScanResult.input,
+      )}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, [computedScanResult, selectedPair, lastUpdatedAt]);
+
+  // Dynamic document title & client-side meta tags per active scan
+  useEffect(() => {
+    const tokenDisplay = selectedPair
+      ? `${selectedPair.baseToken.name} ($${selectedPair.baseToken.symbol})`
+      : activeScanResult?.input;
+    updateScanMetaTags(activeScanResult, tokenDisplay);
+    return () => {
+      updateScanMetaTags(null);
+    };
+  }, [activeScanResult, selectedPair]);
+
+  // Deep link handling (?scan=<id> or ?input=<contract>)
+  const deepLinkAppliedRef = useRef<string>('');
+  useEffect(() => {
+    const sig = `${deepLinkScanId || ''}|${deepLinkInput || ''}`;
+    if (!sig || sig === '|' || deepLinkAppliedRef.current === sig) return;
+    deepLinkAppliedRef.current = sig;
+
+    if (deepLinkScanId) {
+      const found = scanResultStore.list().find((s) => s.id === deepLinkScanId);
+      if (found) {
+        setLoadedSavedScan(found);
+        setInputText(found.input);
+        return;
+      }
+    }
+
+    if (deepLinkInput && !isOffline) {
+      setInputText(deepLinkInput);
+      void handleSubmit(deepLinkInput);
+    }
+  }, [deepLinkScanId, deepLinkInput, isOffline]);
 
   const activeStageNum = loadingStage || (completedStages < 5 ? completedStages + 1 : 5);
   const stageLabel = isScanning
@@ -347,8 +490,9 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
           ].slice(0, 20);
       try {
         localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
+        setWatchlistError(null);
       } catch {
-        // Ignore storage quota errors
+        setWatchlistError('Unable to save watchlist change to local storage.');
       }
       return next;
     });
@@ -359,8 +503,9 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
       const next = prev.filter((item) => item.key !== key);
       try {
         localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
+        setWatchlistError(null);
       } catch {
-        // Ignore
+        setWatchlistError('Unable to update watchlist in local storage.');
       }
       return next;
     });
@@ -454,7 +599,7 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
           Diagnostic Lab
         </h1>
         <p className="text-sm sm:text-base text-[#A3A3A3] max-w-3xl leading-relaxed">
-          Most people don&apos;t lose in Web3 because they&apos;re early or late. They lose because they can&apos;t tell real infrastructure from packaged poison. This page is a live lab: security filters, narrative autopsies, high-signal breakdowns. No paid groups. No recycled alpha.
+          Most people don&apos;t lose in Web3 because they&apos;re early or late. They lose because they can&apos;t tell real infrastructure from packaged poison. This page is a live lab: security filters, narrative autopsies, and evidence-backed breakdowns. No paid groups. No hype.
         </p>
       </div>
 
@@ -483,7 +628,7 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
               }}
               placeholder="Paste contract (0x... / Solana), ticker, @handle, DexScreener or Pump.fun link"
               aria-label="Token contract address, ticker, X handle, or DEX link"
-              className="w-full min-h-[48px] rounded-full bg-[#050505] border-[1.5px] border-[#2A2A2A] pl-11 pr-4 text-sm text-white placeholder:text-[#737373] font-mono-handle focus:outline-none focus:ring-2 focus:ring-[#FF554A] focus:border-[#E10000]"
+              className="w-full min-h-[48px] rounded-full bg-[#050505] border-[1.5px] border-[#2A2A2A] pl-11 pr-4 text-sm text-white placeholder:text-[#B3B3B3] font-mono-handle focus:outline-none focus:ring-2 focus:ring-[#FF554A] focus:border-[#E10000]"
             />
           </div>
 
@@ -502,7 +647,7 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
           <div className="flex flex-wrap items-center gap-2">
             {inputText.trim().length > 0 && (
               <span
-                className={`px-3 py-1 rounded-full text-[11px] font-mono-handle border ${
+                className={`px-3 py-1 rounded-full text-xs font-mono-handle border ${
                   parsedInput.valid
                     ? 'bg-[#E10000]/15 border-[#E10000]/50 text-[#FF554A]'
                     : 'bg-[#161616] border-[#E10000] text-[#FF554A]'
@@ -519,6 +664,7 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
                 onClick={() => {
                   setInputText(chip.query);
                   setResolveError(null);
+                  setResolveErrorKind(null);
                   handleSubmit(chip.query);
                 }}
                 className="min-h-[44px] px-3.5 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-mono-handle text-[#D4D4D4] hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
@@ -529,7 +675,7 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
           </div>
 
           {selectedPair && (
-            <div className="flex items-center gap-2 text-xs text-[#A3A3A3] font-mono-handle">
+            <div className="flex items-center gap-2 text-xs text-[#B3B3B3] font-mono-handle">
               <span>{elapsedLabel}</span>
               <button
                 type="button"
@@ -546,15 +692,67 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
         </div>
 
         {resolveError && (
-          <p role="alert" className="text-xs text-[#FF554A] pt-1">
-            {resolveError}
-          </p>
+          <div
+            role="alert"
+            className="rounded-[14px] bg-[#050505] border border-[#E10000] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="space-y-0.5">
+              <span className="block text-xs font-heading font-bold uppercase tracking-wider text-[#FF554A]">
+                {resolveErrorKind === 'rate_limit'
+                  ? 'Rate Limit Reached (429)'
+                  : resolveErrorKind === 'invalid'
+                    ? 'Invalid Address / Input'
+                    : resolveErrorKind === 'empty'
+                      ? 'Input Required'
+                      : resolveErrorKind === 'network'
+                        ? 'Network Error'
+                        : 'Upstream API Failure'}
+              </span>
+              <p className="text-sm text-[#D4D4D4]">
+                {resolveErrorKind === 'rate_limit' && rateLimitCountdown > 0
+                  ? `Rate limit reached (429). Retry available in ${rateLimitCountdown}s.`
+                  : resolveError}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={resolveErrorKind === 'rate_limit' && rateLimitCountdown > 0}
+              onClick={() => {
+                if (resolveErrorKind === 'empty' || resolveErrorKind === 'invalid') {
+                  const fallbackQuery = EXAMPLE_CHIPS[2].query;
+                  setInputText(fallbackQuery);
+                  setResolveError(null);
+                  setResolveErrorKind(null);
+                  void handleSubmit(fallbackQuery);
+                } else {
+                  void handleSubmit(lastQueryRef.current || inputText);
+                }
+              }}
+              className="min-h-[44px] px-4 rounded-full bg-[#161616] border border-[#E10000] hover:bg-[#E10000] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>
+                {resolveErrorKind === 'rate_limit' && rateLimitCountdown > 0
+                  ? `Wait ${rateLimitCountdown}s`
+                  : resolveErrorKind === 'empty' || resolveErrorKind === 'invalid'
+                    ? 'Retry with Example'
+                    : 'Retry'}
+              </span>
+            </button>
+          </div>
         )}
       </ClayCard>
 
       {/* Candidate Picker (Anti-Fake-Ticker Selection Step) */}
       {candidates.length > 1 && (
-        <section aria-labelledby="candidate-picker-heading" className="space-y-2.5">
+        <motion.section
+          initial={{ opacity: 0, y: 10, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+          aria-labelledby="candidate-picker-heading"
+          className="space-y-2.5"
+        >
           <div className="flex items-center justify-between gap-2">
             <h2
               id="candidate-picker-heading"
@@ -582,11 +780,11 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
                     <span className="font-heading font-bold text-sm text-white truncate">
                       {pair.baseToken.symbol}/{pair.quoteToken.symbol || 'USD'}
                     </span>
-                    <span className="font-mono-handle text-[11px] text-[#FF554A] uppercase shrink-0">
+                    <span className="font-mono-handle text-xs text-[#FF554A] uppercase shrink-0">
                       {pair.chainId}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-[#A3A3A3] font-mono-handle mt-1">
+                  <div className="flex items-center justify-between gap-2 text-xs text-[#B3B3B3] font-mono-handle mt-1">
                     <span>Liq: {formatUsd(pair.liquidityUsd)}</span>
                     <span>{formatPairAge(pair.pairCreatedAt)}</span>
                   </div>
@@ -594,7 +792,7 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
               );
             })}
           </div>
-        </section>
+        </motion.section>
       )}
 
       {/* Primary Workspace: Mobile Stacked / Desktop 2-Column (3D Scanner Left + Terminal Right) */}
@@ -632,6 +830,30 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
       {/* Measured Breakdowns + News + X Snapshot */}
       {selectedPair ? (
         <div className="space-y-6">
+          {activeScanResult && (
+            <div className="space-y-2.5">
+              <VerdictBadge
+                verdict={activeScanResult.verdict}
+                score={activeScanResult.score}
+                rulesVersion={activeScanResult.rulesVersion}
+                evidenceSummary={activeScanResult.stages
+                  .slice(0, 3)
+                  .map((s) => `${s.name}: ${s.status.toUpperCase()} (${s.evidence})`)
+                  .join(' · ')}
+              />
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReportModalOpen(true)}
+                  className="min-h-[44px] px-4 rounded-full bg-[#E10000] hover:bg-[#FF2A1F] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                >
+                  <FileImage className="w-4 h-4" />
+                  <span>Create report card</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           <NewsAndXPanel
             stage1={stage1}
             stage2={stage2}
@@ -642,15 +864,20 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
             onRetryStage={handleRetryStage}
           />
 
-          {/* Optional Neutral Gemini Recap */}
+          {/* Optional AI explanation (strictly excluded from deterministic verdict/scoring) */}
           {scanFinished && (
             <ClayCard className="p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#FF554A]" />
-                  <h3 className="font-heading font-bold text-sm text-white">
-                    Neutral telemetry recap (optional)
-                  </h3>
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#FF554A]" />
+                    <h3 className="font-heading font-bold text-sm text-white">
+                      AI explanation (not part of verdict)
+                    </h3>
+                  </div>
+                  <p className="text-xs text-[#B3B3B3]">
+                    Read-only narrative summary of measured numbers. Never sets stage status, score, or verdict.
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -683,6 +910,74 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
             </ClayCard>
           )}
         </div>
+      ) : loadedSavedScan ? (
+        <ClayCard className="p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="font-mono-handle text-xs uppercase tracking-wider text-[#FF554A]">
+                Loaded Saved Scan ({loadedSavedScan.id})
+              </span>
+              <h2 className="font-heading font-bold text-lg text-white break-all mt-0.5">
+                {loadedSavedScan.input}
+              </h2>
+              <p className="font-mono-handle text-xs text-[#A3A3A3]">
+                Chain: {loadedSavedScan.chain} · Scanned:{' '}
+                {new Date(loadedSavedScan.scannedAt).toLocaleString()}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(true)}
+                className="min-h-[44px] px-4 rounded-full bg-[#E10000] hover:bg-[#FF2A1F] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+              >
+                <FileImage className="w-4 h-4" />
+                <span>Create report card</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoadedSavedScan(null);
+                  void handleSubmit(loadedSavedScan.input);
+                }}
+                className="min-h-[44px] px-4 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-[#FF554A]" />
+                <span>Re-scan Live</span>
+              </button>
+            </div>
+          </div>
+
+          <VerdictBadge
+            verdict={loadedSavedScan.verdict}
+            score={loadedSavedScan.score}
+            rulesVersion={loadedSavedScan.rulesVersion}
+            evidenceSummary={loadedSavedScan.stages
+              .slice(0, 3)
+              .map((s) => `${s.name}: ${s.status.toUpperCase()} (${s.evidence})`)
+              .join(' · ')}
+          />
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {loadedSavedScan.stages.map((st) => (
+              <div
+                key={st.name}
+                className="p-3 rounded-xl bg-[#050505] border border-[#2A2A2A] space-y-1 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-heading font-bold text-white">{st.name}</span>
+                  <span className="font-mono-handle text-xs uppercase text-[#B3B3B3]">
+                    {st.status}
+                  </span>
+                </div>
+                <p className="font-mono-handle text-sm text-[#D4D4D4]">{st.evidence}</p>
+                <p className="font-mono-handle text-xs text-[#B3B3B3] truncate">
+                  Source: {st.source}
+                </p>
+              </div>
+            ))}
+          </div>
+        </ClayCard>
       ) : (
         <MascotMoment
           mode="empty"
@@ -691,19 +986,43 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
         />
       )}
 
-      {/* Local Watchlist */}
-      {watchlist.length > 0 && (
-        <section aria-labelledby="watchlist-heading" className="space-y-3">
+      {/* Local Watchlist / Saved Vault */}
+      <section aria-labelledby="watchlist-heading" className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Bookmark className="w-4 h-4 text-[#FF554A]" />
             <h2
               id="watchlist-heading"
-              className="font-heading font-bold text-sm uppercase tracking-wider text-[#A3A3A3]"
+              className="font-heading font-bold text-sm uppercase tracking-wider text-[#B3B3B3]"
             >
               Saved Watchlist ({watchlist.length})
             </h2>
           </div>
+          {watchlistError && (
+            <button
+              type="button"
+              onClick={reloadWatchlist}
+              className="min-h-[44px] px-3 rounded-full bg-[#161616] border border-[#E10000] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#FF554A]" />
+              <span>Retry</span>
+            </button>
+          )}
+        </div>
 
+        {watchlistError ? (
+          <MascotMoment
+            mode="error"
+            title="WATCHLIST STORAGE ERROR"
+            subtitle={watchlistError}
+            actionLabel="Retry Watchlist Load"
+            onAction={reloadWatchlist}
+          />
+        ) : watchlist.length === 0 ? (
+          <ClayCard className="p-4 text-sm text-[#B3B3B3]">
+            No contracts saved to your Lab watchlist yet. Run any scan and tap <strong className="text-white">Save to Watchlist</strong> inside the Diagnostics Terminal.
+          </ClayCard>
+        ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {watchlist.map((item) => (
               <ClayCard
@@ -716,20 +1035,20 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
                     setInputText(item.address);
                     handleSubmit(item.address);
                   }}
-                  className="flex-1 text-left min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] rounded-lg"
+                  className="flex-1 text-left min-w-0 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] rounded-lg"
                 >
                   <div className="flex items-center gap-2">
                     <span className="font-heading font-bold text-sm text-white truncate">
                       {item.symbol}
                     </span>
-                    <span className="font-mono-handle text-[11px] text-[#FF554A] uppercase">
+                    <span className="font-mono-handle text-xs text-[#FF554A] uppercase">
                       {item.chainId}
                     </span>
                   </div>
-                  <p className="font-mono-handle text-[11px] text-[#A3A3A3] truncate mt-0.5">
+                  <p className="font-mono-handle text-xs text-[#B3B3B3] truncate mt-0.5">
                     {item.address}
                   </p>
-                  <p className="font-mono-handle text-[11px] text-[#737373] mt-0.5">
+                  <p className="font-mono-handle text-xs text-[#B3B3B3] mt-0.5">
                     Flags: {item.flagsObserved} · Coverage: {item.coverage}
                   </p>
                 </button>
@@ -737,22 +1056,29 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({ onOpenGuid
                   type="button"
                   onClick={() => handleRemoveWatchlistItem(item.key)}
                   aria-label={`Remove ${item.symbol} from watchlist`}
-                  className="min-h-[44px] min-w-[44px] rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E10000] text-[#A3A3A3] hover:text-[#FF554A] flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                  className="min-h-[44px] min-w-[44px] rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E10000] text-[#B3B3B3] hover:text-[#FF554A] flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
               </ClayCard>
             ))}
           </div>
-        </section>
+        )}
+      </section>
+
+      {/* Shareable Canvas Report Card Modal */}
+      {activeScanResult && (
+        <ReportCardModal
+          open={reportModalOpen}
+          scan={activeScanResult}
+          tokenName={selectedPair?.baseToken.name || activeScanResult.input}
+          tokenSymbol={selectedPair?.baseToken.symbol || ''}
+          onClose={() => setReportModalOpen(false)}
+        />
       )}
 
       {/* Mandatory Result Screen Footer */}
-      <footer className="pt-4 border-t border-[#2A2A2A] text-center">
-        <p className="text-xs font-mono-handle text-[#A3A3A3]">
-          Informational only. Not financial advice. Verify independently.
-        </p>
-      </footer>
+      <VerdictFooter />
     </div>
   );
 };

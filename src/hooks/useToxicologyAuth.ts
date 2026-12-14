@@ -41,8 +41,15 @@ export function useToxicologyAuth() {
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
   const [audits, setAudits] = useState<SavedAudit[]>([]);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [syncLoading, setSyncLoading] = useState(false);
+  const [syncNonce, setSyncNonce] = useState(0);
+
+  const retrySync = useCallback(() => {
+    setSyncError(null);
+    setSyncNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
@@ -53,6 +60,7 @@ export function useToxicologyAuth() {
         setProfileReady(false);
         setBookmarkedIds(new Set());
         setAudits([]);
+        setSyncError(null);
         return;
       }
 
@@ -86,19 +94,26 @@ export function useToxicologyAuth() {
           );
         }
         setProfileReady(true);
+        setSyncError(null);
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, `users/${firebaseUser.uid}`);
+        setSyncError('Unable to initialize your researcher vault profile. Check connection and retry.');
+        try {
+          handleFirestoreError(error, OperationType.WRITE, `users/${firebaseUser.uid}`);
+        } catch {
+          // Handled via syncError banner with Retry action
+        }
       }
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [syncNonce]);
 
   // Only attach Firestore listeners once auth & parent profile document are ready
   useEffect(() => {
     if (!authReady || !user || !profileReady) return;
 
     setSyncLoading(true);
+    setSyncError(null);
     const bookmarksPath = `users/${user.uid}/bookmarks`;
     const bookmarksQuery = query(
       collection(db, bookmarksPath),
@@ -114,10 +129,16 @@ export function useToxicologyAuth() {
         });
         setBookmarkedIds(next);
         setSyncLoading(false);
+        setSyncError(null);
       },
       (error) => {
         setSyncLoading(false);
-        handleFirestoreError(error, OperationType.LIST, bookmarksPath);
+        setSyncError('Unable to sync your Saved Vault bookmarks from Firestore.');
+        try {
+          handleFirestoreError(error, OperationType.LIST, bookmarksPath);
+        } catch {
+          // Exposed via syncError state
+        }
       },
     );
 
@@ -148,7 +169,12 @@ export function useToxicologyAuth() {
         setAudits(next);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, auditsPath);
+        setSyncError('Unable to sync saved protocol audits from Firestore.');
+        try {
+          handleFirestoreError(error, OperationType.LIST, auditsPath);
+        } catch {
+          // Exposed via syncError state
+        }
       },
     );
 
@@ -156,7 +182,7 @@ export function useToxicologyAuth() {
       unsubBookmarks();
       unsubAudits();
     };
-  }, [authReady, user, profileReady]);
+  }, [authReady, user, profileReady, syncNonce]);
 
   const signIn = useCallback(async () => {
     setAuthError(null);
@@ -183,6 +209,7 @@ export function useToxicologyAuth() {
 
   const logout = useCallback(async () => {
     setAuthError(null);
+    setSyncError(null);
     await signOutUser();
   }, []);
 
@@ -206,8 +233,14 @@ export function useToxicologyAuth() {
             createdAt: serverTimestamp(),
           });
         }
+        setSyncError(null);
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, docPath);
+        setSyncError('Failed to update Saved Vault bookmark. Please retry.');
+        try {
+          handleFirestoreError(error, OperationType.WRITE, docPath);
+        } catch {
+          // Exposed via syncError
+        }
       }
     },
     [user, bookmarkedIds, signIn],
@@ -234,8 +267,14 @@ export function useToxicologyAuth() {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        setSyncError(null);
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, docPath);
+        setSyncError('Failed to save protocol audit to Firestore. Please retry.');
+        try {
+          handleFirestoreError(error, OperationType.CREATE, docPath);
+        } catch {
+          // Exposed via syncError
+        }
       }
     },
     [user, signIn],
@@ -247,8 +286,14 @@ export function useToxicologyAuth() {
       const docPath = `users/${user.uid}/audits/${auditId}`;
       try {
         await deleteDoc(doc(db, 'users', user.uid, 'audits', auditId));
+        setSyncError(null);
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, docPath);
+        setSyncError('Failed to delete saved audit. Please retry.');
+        try {
+          handleFirestoreError(error, OperationType.DELETE, docPath);
+        } catch {
+          // Exposed via syncError
+        }
       }
     },
     [user],
@@ -261,10 +306,12 @@ export function useToxicologyAuth() {
     bookmarkedIds,
     audits,
     authError,
+    syncError,
     signingIn,
     syncLoading,
     signIn,
     logout,
+    retrySync,
     toggleBookmark,
     saveAudit,
     deleteAudit,

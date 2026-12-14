@@ -1,14 +1,21 @@
 import 'dotenv/config';
+import fs from 'fs';
 import http from 'http';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createLabRouter } from './server/labRoutes';
+import { IpRateLimiter } from './server/rateLimit';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const geminiRateLimiter = new IpRateLimiter({
+  name: 'Gemini Research API',
+  windowMs: 10 * 60_000,
+  maxRequests: 25,
+});
 
 const ALLOWED_CHAT_MODELS = new Set([
   'gemini-4-hydrogen',
@@ -23,7 +30,8 @@ const ALLOWED_ASPECT_RATIOS = new Set(['1:1', '16:9', '4:3', '3:4']);
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
+    console.warn('[Gemini API] GEMINI_API_KEY is not configured on the server.');
+    throw new Error('MISSING_GEMINI_API_KEY');
   }
   return new GoogleGenAI({
     apiKey,
@@ -37,6 +45,12 @@ function getGeminiClient(): GoogleGenAI {
 
 function formatGeminiError(err: unknown): { status: number; message: string } {
   const rawMessage = err instanceof Error ? err.message : String(err);
+  if (rawMessage === 'MISSING_GEMINI_API_KEY') {
+    return {
+      status: 503,
+      message: 'AI summary is not configured on the server. Core Diagnostic Lab screening remains active.',
+    };
+  }
   if (/PERMISSION_DENIED|403|API_KEY_INVALID/i.test(rawMessage)) {
     return {
       status: 403,
@@ -65,8 +79,14 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
 
 async function startServer() {
   const app = express();
+
+  app.get('/healthz', (_req, res) => {
+    res.status(200).json({ status: 'ok' });
+  });
+
   app.use(express.json({ limit: '4mb' }));
   app.use('/api/lab', createLabRouter());
+  app.use('/api/gemini', geminiRateLimiter.middleware());
 
   // Multi-turn Gemini chat endpoint
   app.post('/api/gemini/chat', async (req, res) => {
@@ -272,6 +292,7 @@ async function startServer() {
 
   if (process.env.NODE_ENV !== 'production') {
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -332,7 +353,9 @@ export function createHotContext() {
     }
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
+    const distPath = fs.existsSync(path.join(__dirname, 'index.html'))
+      ? __dirname
+      : path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));

@@ -33,7 +33,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public render() {
     if (this.state.hasError) {
-      let friendly = 'Something broke in the signal stream. Reset the view to continue.';
+      let friendly = 'Something broke in the telemetry stream. Reset the view to continue.';
       try {
         const parsed = JSON.parse(this.state.errorMessage);
         if (parsed?.operationType && parsed?.error) {
@@ -48,7 +48,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <div className="max-w-md w-full">
             <MascotMoment
               mode="error"
-              title="Signal Interrupted"
+              title="Session Interrupted"
               subtitle={friendly}
               actionLabel="Recover Session"
               onAction={this.handleReset}

@@ -90,7 +90,7 @@ export const DiagnosticsTerminal: React.FC<DiagnosticsTerminalProps> = ({
           </h2>
         </div>
 
-        <span className="font-mono-handle text-[11px] text-[#A3A3A3] tabular-nums">
+        <span className="font-mono-handle text-xs text-[#B3B3B3] tabular-nums">
           {findings.length} {findings.length === 1 ? 'entry' : 'entries'}
         </span>
       </div>
@@ -101,11 +101,11 @@ export const DiagnosticsTerminal: React.FC<DiagnosticsTerminalProps> = ({
         aria-live="polite"
       >
         {findings.length === 0 && !isScanning && (
-          <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-4 text-[#A3A3A3] space-y-2">
+          <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-4 text-[#B3B3B3] space-y-2">
             <span className="text-white font-heading font-bold text-sm">
               Awaiting Target Input
             </span>
-            <p className="text-xs leading-relaxed max-w-xs">
+            <p className="text-sm leading-relaxed max-w-xs">
               Enter a contract address, ticker, @handle, or DexScreener/Pump.fun link to stream live 5-stage telemetry.
             </p>
           </div>
@@ -133,15 +133,15 @@ export const DiagnosticsTerminal: React.FC<DiagnosticsTerminalProps> = ({
 
                   <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[#737373] tabular-nums">[{item.timestamp}]</span>
+                      <span className="text-[#B3B3B3] tabular-nums">[{item.timestamp}]</span>
                       <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${SEVERITY_STYLE[item.severity]}`}
+                        className={`px-1.5 py-0.5 rounded text-xs font-bold border ${SEVERITY_STYLE[item.severity]}`}
                       >
                         {item.severity}
                       </span>
                       <span className="text-white font-semibold">{item.label}</span>
                     </div>
-                    <p className="text-[#D4D4D4] break-words leading-relaxed">{item.summary}</p>
+                    <p className="text-sm text-[#D4D4D4] break-words leading-relaxed">{item.summary}</p>
                   </div>
                 </button>
 
@@ -151,7 +151,7 @@ export const DiagnosticsTerminal: React.FC<DiagnosticsTerminalProps> = ({
                   rel="noopener noreferrer"
                   aria-label={`Open ${item.sourceName} source for ${item.label}`}
                   title={`${item.sourceName}: Open source`}
-                  className="min-h-[44px] px-2.5 mr-1 inline-flex items-center gap-1 text-[11px] text-[#FF554A] hover:text-[#FF2A1F] underline underline-offset-2 shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] rounded"
+                  className="min-h-[44px] px-2.5 mr-1 inline-flex items-center gap-1 text-xs text-[#FF554A] hover:text-[#FF2A1F] underline underline-offset-2 shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] rounded"
                 >
                   <span>Source</span>
                   <ExternalLink className="w-3 h-3" />
@@ -160,16 +160,16 @@ export const DiagnosticsTerminal: React.FC<DiagnosticsTerminalProps> = ({
 
               {isOpen && (
                 <div className="px-3 pb-3 pt-1 border-t border-[#2A2A2A]/70 bg-[#0B0B0B] space-y-2">
-                  <pre className="text-[11px] text-[#A3A3A3] whitespace-pre-wrap break-all bg-[#050505] p-2 rounded-lg border border-[#2A2A2A]">
+                  <pre className="text-xs text-[#D4D4D4] whitespace-pre-wrap break-all bg-[#050505] p-2 rounded-lg border border-[#2A2A2A]">
                     {item.rawValue}
                   </pre>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-[#737373]">{item.sourceName}</span>
+                    <span className="text-xs text-[#B3B3B3]">{item.sourceName}</span>
                     <a
                       href={item.sourceUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="min-h-[36px] inline-flex items-center gap-1 text-[11px] text-[#FF554A] hover:text-[#FF2A1F] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] rounded px-1"
+                      className="min-h-[44px] inline-flex items-center gap-1 text-xs text-[#FF554A] hover:text-[#FF2A1F] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] rounded px-2"
                     >
                       <span>Source</span>
                       <ExternalLink className="w-3 h-3" />

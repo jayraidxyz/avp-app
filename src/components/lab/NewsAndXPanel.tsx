@@ -50,9 +50,9 @@ const StageFailureCard: React.FC<{
           0{stage} · {title}
         </h3>
       </div>
-      <span className="font-mono-handle text-[11px] text-[#FF554A]">ERR</span>
+      <span className="font-mono-handle text-xs text-[#FF554A]">ERR</span>
     </div>
-    <p className="text-xs text-[#A3A3A3]">
+    <p className="text-sm text-[#B3B3B3]">
       {error || `Stage ${stage} unavailable, source timed out`}
     </p>
     <button
@@ -133,7 +133,7 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                 <Layers className="w-4 h-4 text-[#FF554A]" />
                 <h3 className="font-heading font-bold text-sm text-white">01 · Identity</h3>
               </div>
-              <span className="font-mono-handle text-[11px] text-[#A3A3A3] uppercase">
+              <span className="font-mono-handle text-xs text-[#B3B3B3] uppercase">
                 {s1.chainId}
               </span>
             </div>
@@ -180,12 +180,12 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                 <Shield className="w-4 h-4 text-[#FF554A]" />
                 <h3 className="font-heading font-bold text-sm text-white">02 · Contract safety</h3>
               </div>
-              <span className="font-mono-handle text-[11px] text-[#A3A3A3] uppercase">
+              <span className="font-mono-handle text-xs text-[#B3B3B3] uppercase">
                 {s2.chainType}
               </span>
             </div>
             {!s2.supported ? (
-              <p className="text-xs text-[#A3A3A3] leading-relaxed">
+              <p className="text-sm text-[#B3B3B3] leading-relaxed">
                 {s2.unsupportedReason || 'Contract scanner does not support this chain yet.'}
               </p>
             ) : s2.chainType === 'solana' ? (
@@ -276,7 +276,7 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                 </h3>
               </div>
               {s3.extraProviderUsed && (
-                <span className="font-mono-handle text-[11px] text-[#A3A3A3]">
+                <span className="font-mono-handle text-xs text-[#B3B3B3]">
                   +{s3.extraProviderUsed}
                 </span>
               )}
@@ -326,6 +326,51 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                 )}
               </div>
             </div>
+
+            {s3.liquidityOhlc && s3.liquidityOhlc.candles.length > 0 && (
+              <div className="pt-2 border-t border-[#2A2A2A] space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#B3B3B3] font-mono-handle">
+                    Birdeye Liquidity OHLC ({s3.liquidityOhlc.candles.length} candles)
+                  </span>
+                  <a
+                    href={s3.liquidityOhlc.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] px-2 font-mono-handle text-[#FF554A] hover:text-white inline-flex items-center gap-1"
+                  >
+                    <span>
+                      {s3.liquidityOhlc.changePct !== null
+                        ? `${s3.liquidityOhlc.changePct > 0 ? '+' : ''}${s3.liquidityOhlc.changePct}%`
+                        : 'Pair OHLC'}
+                    </span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+                <div className="h-10 flex items-end gap-1 bg-[#050505] border border-[#2A2A2A] rounded-lg px-2 py-1.5">
+                  {(() => {
+                    const candles = s3.liquidityOhlc!.candles.slice(-24);
+                    const maxVal = Math.max(1, ...candles.map((c) => c.high || c.close));
+                    return candles.map((c, idx) => {
+                      const pct = Math.max(12, Math.round((c.close / maxVal) * 100));
+                      const down = c.close < c.open;
+                      return (
+                        <div
+                          key={`${c.unixTime}-${idx}`}
+                          title={`Close: ${formatUsd(c.close)} · High: ${formatUsd(c.high)} · Low: ${formatUsd(c.low)}`}
+                          className={`flex-1 rounded-t-sm ${down ? 'bg-[#E10000]' : 'bg-white/80'}`}
+                          style={{ height: `${pct}%` }}
+                        />
+                      );
+                    });
+                  })()}
+                </div>
+                <div className="flex items-center justify-between text-xs font-mono-handle text-[#B3B3B3]">
+                  <span>Low: {formatUsd(s3.liquidityOhlc.lowUsd)}</span>
+                  <span>High: {formatUsd(s3.liquidityOhlc.highUsd)}</span>
+                </div>
+              </div>
+            )}
           </ClayCard>
         ) : null}
 
@@ -376,7 +421,7 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
 
             {/* Transactions Flow SVG Bar Chart */}
             <div className="pt-2 border-t border-[#2A2A2A] space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#A3A3A3]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#B3B3B3]">
                 <span>Transactions flow</span>
                 <div className="flex items-center gap-3">
                   <span className="flex items-center gap-1">
@@ -387,7 +432,7 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                   </span>
                 </div>
               </div>
-              <p className="text-[11px] text-[#737373] font-mono-handle">
+              <p className="text-xs text-[#B3B3B3] font-mono-handle">
                 Legend: White = Buys · Red = Sells · Counts show measured swap txns per window.
               </p>
 
@@ -404,7 +449,7 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                     >
                       <span
                         title="Swap buys vs. sells recorded in this time window"
-                        className="font-mono-handle text-[10px] text-[#A3A3A3] underline decoration-dotted underline-offset-2 cursor-help"
+                        className="font-mono-handle text-xs text-[#B3B3B3] underline decoration-dotted underline-offset-2 cursor-help"
                       >
                         Buys / Sells
                       </span>
@@ -420,15 +465,15 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                           title={`Sells: ${bucket.sells}`}
                         />
                       </div>
-                      <span className="font-mono-handle text-[11px] text-[#A3A3A3]">
+                      <span className="font-mono-handle text-xs text-[#B3B3B3]">
                         {bucket.window}
                       </span>
                       {noActivity ? (
-                        <span className="font-mono-handle text-[10px] text-[#737373]">
+                        <span className="font-mono-handle text-xs text-[#B3B3B3]">
                           No activity
                         </span>
                       ) : (
-                        <span className="font-mono-handle text-[10px] text-white tabular-nums">
+                        <span className="font-mono-handle text-xs text-white tabular-nums">
                           {bucket.buys}/{bucket.sells}
                         </span>
                       )}
@@ -463,14 +508,14 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                     Latest on this coin
                   </h3>
                 </div>
-                <span className="font-mono-handle text-[11px] text-[#A3A3A3]">
+                <span className="font-mono-handle text-xs text-[#B3B3B3]">
                   {s5.news.length} headlines
                 </span>
               </div>
 
               {s5.news.length === 0 ? (
                 <div className="p-4 rounded-[14px] bg-[#050505] border border-[#2A2A2A] flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs text-[#A3A3A3]">
+                  <p className="text-sm text-[#B3B3B3]">
                     No recent reporting found
                   </p>
                   <a
@@ -494,7 +539,7 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                       >
                         <div className="min-w-0 space-y-1">
                           <p className="text-sm text-white leading-snug">{item.title}</p>
-                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#A3A3A3] font-mono-handle">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-[#B3B3B3] font-mono-handle">
                             <span>{item.source}</span>
                             <span aria-hidden="true">·</span>
                             <time
@@ -532,7 +577,7 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
               </div>
 
               {s5.links.length === 0 ? (
-                <p className="text-xs text-[#A3A3A3]">
+                <p className="text-sm text-[#B3B3B3]">
                   No official websites or social links listed in DexScreener metadata.
                 </p>
               ) : (
@@ -550,13 +595,13 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                           href={link.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="font-mono-handle text-[11px] text-[#A3A3A3] hover:text-white truncate block underline underline-offset-2"
+                          className="font-mono-handle text-xs text-[#B3B3B3] hover:text-white truncate block underline underline-offset-2"
                         >
                           {link.url}
                         </a>
                       </div>
                       <span
-                        className={`font-mono-handle text-[11px] px-2.5 py-1 rounded-full border shrink-0 ${
+                        className={`font-mono-handle text-xs px-2.5 py-1 rounded-full border shrink-0 ${
                           link.resolves
                             ? 'text-white border-[#2A2A2A] bg-[#161616]'
                             : 'text-[#FF554A] border-[#E10000]/50 bg-[#E10000]/10'
@@ -599,13 +644,13 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                       <span>{s5.xAccount.handle}</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
-                    <span className="font-mono-handle text-[11px] text-white">
+                    <span className="font-mono-handle text-xs text-white">
                       {s5.xAccount.followersCount !== null
                         ? `${s5.xAccount.followersCount.toLocaleString()} followers`
                         : 'Followers N/A'}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#A3A3A3] font-mono-handle">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#B3B3B3] font-mono-handle">
                     <span>Age: {formatAccountAge(s5.xAccount.createdAt)}</span>
                     <span>Cadence: {s5.xAccount.cadencePerWeek ?? 'N/A'} posts/wk</span>
                   </div>
@@ -618,7 +663,7 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                     <p className="font-heading font-bold text-xs text-white">
                       Connect X API to enable
                     </p>
-                    <p className="text-xs text-[#A3A3A3] leading-relaxed">
+                    <p className="text-sm text-[#B3B3B3] leading-relaxed">
                       Set <span className="font-mono-handle text-white">X_BEARER_TOKEN</span> on the server to display live X mentions and official account metrics. No placeholder posts are generated.
                     </p>
                   </div>
@@ -678,23 +723,23 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                           </span>
                           <span
                             title={postTime.fullDate}
-                            className="font-mono-handle text-[11px] text-[#A3A3A3] shrink-0"
+                            className="font-mono-handle text-xs text-[#B3B3B3] shrink-0"
                           >
                             {totalEngagement} engagements · {postTime.relative}
                           </span>
                         </div>
-                        <p className="text-xs text-[#D4D4D4] line-clamp-3 leading-relaxed">
+                        <p className="text-sm text-[#D4D4D4] line-clamp-3 leading-relaxed">
                           {post.text}
                         </p>
                         <div className="flex items-center justify-between gap-2 pt-1">
-                          <span className="font-mono-handle text-[10px] text-[#737373]">
+                          <span className="font-mono-handle text-xs text-[#B3B3B3]">
                             {post.likes} likes · {post.reposts} reposts · {post.replies ?? 0} replies
                           </span>
                           <a
                             href={post.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="min-h-[36px] px-2.5 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-[11px] font-heading font-bold text-white inline-flex items-center gap-1 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                            className="min-h-[44px] px-3 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-heading font-bold text-white inline-flex items-center gap-1 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
                           >
                             <span>Open on X</span>
                             <ExternalLink className="w-3 h-3" />

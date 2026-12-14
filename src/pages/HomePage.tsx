@@ -11,8 +11,9 @@ import { ClayCard } from '../components/ui/ClayCard';
 import { CrownIcon } from '../components/ui/CrownIcon';
 import { ActionButton } from '../components/ui/ActionButton';
 import { MascotMoment } from '../components/ui/MascotMoment';
+import type { NavTab } from '../types';
 
-export type AppRoute = 'home' | 'archive' | 'three-step' | 'lab' | 'partners';
+export type AppRoute = NavTab;
 
 interface HomePageProps {
   bookmarkedIds: Set<string>;
@@ -57,7 +58,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               </h1>
 
               <p className="text-base text-[#A3A3A3] max-w-xl leading-relaxed">
-                Clean Web3 checklists, archived breakdowns, and signal over noise. Filter incentives, load, and real usage before deploying capital.
+                Clean Web3 checklists, archived breakdowns, and evidence over hype. Filter incentives, load, and real usage before deploying capital.
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -296,7 +297,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <span className="font-heading font-bold text-xs text-white truncate w-full">
                     {partner.name}
                   </span>
-                  <span className="font-mono-handle text-[11px] text-[#A3A3A3] truncate w-full mt-0.5">
+                  <span className="text-xs text-[#B3B3B3] truncate w-full mt-0.5">
                     {partner.handle}
                   </span>
                 </button>

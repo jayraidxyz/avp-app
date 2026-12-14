@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   Archive,
+  ArrowLeftRight,
   ArrowRight,
+  BookOpen,
+  ClipboardList,
   Compass,
   FlaskConical,
   Home,
@@ -10,6 +13,7 @@ import {
   MousePointerClick,
   Move3d,
   RotateCw,
+  Terminal,
   Users,
   X,
 } from 'lucide-react';
@@ -60,14 +64,42 @@ const ROUTE_STEPS: {
     num: '04',
     label: 'Lab (3D)',
     desc: 'Run live 5-stage token diagnostics with the interactive 3D ring scanner.',
+    Icon: Terminal,
+  },
+  {
+    id: 'benchmark',
+    num: '05',
+    label: 'Benchmark',
+    desc: 'Test accuracy, precision, and recall against labeled RUG and LEGIT cases.',
     Icon: FlaskConical,
   },
   {
+    id: 'record',
+    num: '06',
+    label: 'Record',
+    desc: 'Append-only public track record log of every Diagnostic Lab call.',
+    Icon: ClipboardList,
+  },
+  {
+    id: 'methodology',
+    num: '07',
+    label: 'Methodology',
+    desc: 'Scoring rules, data sources, abstention semantics, and known limits.',
+    Icon: BookOpen,
+  },
+  {
     id: 'partners',
-    num: '05',
-    label: 'Partners',
-    desc: 'Browse audited protocols and use the research analyst workspace.',
+    num: '08',
+    label: 'Partners & Bot',
+    desc: 'Protocol case studies, research analyst workspace, and bot-ready modules.',
     Icon: Users,
+  },
+  {
+    id: 'crossover',
+    num: '09',
+    label: 'Crossover',
+    desc: 'Side-by-side 3D stage pairing Toxicology Archive with Avp100x.ai.',
+    Icon: ArrowLeftRight,
   },
 ];
 
@@ -160,10 +192,10 @@ export const NavigationGuideModal: React.FC<NavigationGuideModalProps> = ({
                   key={preset.id}
                   type="button"
                   onClick={() => setPreviewAngle(preset.id)}
-                  className={`min-h-[36px] px-2.5 rounded-full text-[11px] font-heading font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] ${
+                  className={`min-h-[44px] px-3 rounded-full text-xs font-heading font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] ${
                     previewAngle === preset.id
                       ? 'bg-white text-[#050505]'
-                      : 'bg-[#161616] border border-[#2A2A2A] text-[#A3A3A3] hover:text-white'
+                      : 'bg-[#161616] border border-[#2A2A2A] text-[#B3B3B3] hover:text-white'
                   }`}
                 >
                   {preset.label}
@@ -184,13 +216,13 @@ export const NavigationGuideModal: React.FC<NavigationGuideModalProps> = ({
                   <CrownIcon className="w-4 h-4" glow />
                 </span>
               </div>
-              <span className="absolute bottom-1.5 right-2.5 font-mono-handle text-[10px] text-[#A3A3A3]">
+              <span className="absolute bottom-1.5 right-2.5 font-mono-handle text-xs text-[#B3B3B3]">
                 {previewAngle.toUpperCase()} VIEW
               </span>
             </div>
 
             {/* 3D Controls Explanation */}
-            <ul className="sm:col-span-7 space-y-2 text-xs text-[#D4D4D4]">
+            <ul className="sm:col-span-7 space-y-2 text-sm text-[#D4D4D4]">
               <li className="flex items-start gap-2">
                 <MousePointerClick className="w-4 h-4 text-[#FF554A] shrink-0 mt-0.5" />
                 <span>
@@ -262,14 +294,14 @@ export const NavigationGuideModal: React.FC<NavigationGuideModalProps> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-mono-handle text-[11px] text-[#FF554A] font-bold">
+                        <span className="font-mono-handle text-xs text-[#FF554A] font-bold">
                           {step.num}
                         </span>
                         <span className="font-heading font-bold text-sm text-white">
                           {step.label}
                         </span>
                       </div>
-                      <p className="text-xs text-[#A3A3A3] mt-0.5 leading-snug">{step.desc}</p>
+                      <p className="text-xs text-[#B3B3B3] mt-0.5 leading-snug">{step.desc}</p>
                     </div>
                   </div>
                   <ArrowRight className="w-4 h-4 text-[#A3A3A3] shrink-0 mt-1" />

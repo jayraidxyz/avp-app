@@ -99,6 +99,25 @@ export interface Stage2SafetyData {
   isMintable?: boolean | null;
 }
 
+export interface BirdeyeLiquidityOhlcCandle {
+  unixTime: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+export interface LiquidityOhlcSnapshot {
+  chain: string;
+  pairAddress: string;
+  candles: BirdeyeLiquidityOhlcCandle[];
+  latestCloseUsd: number | null;
+  highUsd: number | null;
+  lowUsd: number | null;
+  changePct: number | null;
+  sourceUrl: string;
+}
+
 export interface Stage3LiquidityData {
   liquidityUsd: number;
   lpLockedOrBurnedPct: number | null;
@@ -110,6 +129,7 @@ export interface Stage3LiquidityData {
   holderSourceUrl: string;
   topHolders: { address: string; pct: number; isInsider?: boolean }[];
   extraProviderUsed: string | null;
+  liquidityOhlc?: LiquidityOhlcSnapshot | null;
 }
 
 export interface TxnBucket {

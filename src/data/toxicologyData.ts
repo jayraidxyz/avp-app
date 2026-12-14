@@ -12,7 +12,7 @@ export interface ArchiveDoc {
     heading: string;
     points: string[];
   }[];
-  verdict: 'SIGNAL' | 'CAUTION';
+  verdict: 'CASE STUDY' | 'CAUTION';
 }
 
 export const ARCHIVE_DOCUMENTS: ArchiveDoc[] = [
@@ -25,7 +25,7 @@ export const ARCHIVE_DOCUMENTS: ArchiveDoc[] = [
     hot: true,
     summary:
       'A 55-second engineering strip-down of Proof of History sequencing, Turbine block propagation, and Sealevel parallel execution under peak mainnet load.',
-    verdict: 'SIGNAL',
+    verdict: 'CASE STUDY',
     sections: [
       {
         heading: '01. Incentives & Validator Economics',
@@ -60,7 +60,7 @@ export const ARCHIVE_DOCUMENTS: ArchiveDoc[] = [
     date: 'Nov 2026',
     summary:
       'How to separate mercenary points-farming TVL from genuine fee-generating liquidity before emissions cliff.',
-    verdict: 'SIGNAL',
+    verdict: 'CASE STUDY',
     sections: [
       {
         heading: '01. Mercenary Capital Stress Test',
@@ -86,7 +86,7 @@ export const ARCHIVE_DOCUMENTS: ArchiveDoc[] = [
     date: 'Oct 2026',
     summary:
       'Red-flag supply cliff detector covering insider unlock overhangs, FDV-to-revenue multiples, and treasury runway.',
-    verdict: 'SIGNAL',
+    verdict: 'CASE STUDY',
     sections: [
       {
         heading: '01. Float & Unlock Overhang',
@@ -156,7 +156,7 @@ export const ARCHIVE_DOCUMENTS: ArchiveDoc[] = [
     date: 'Sep 2026',
     summary:
       'Rapid liquidity checklist for synthetic dollars, T-bill wrappers, and delta-neutral basis stables during negative funding.',
-    verdict: 'SIGNAL',
+    verdict: 'CASE STUDY',
     sections: [
       {
         heading: '01. Redemption Latency & Reserve Transparency',
@@ -289,7 +289,7 @@ export const SOLANA_CHAPTERS: SolanaChapter[] = [
     metrics: [
       { label: 'Median Fee', value: '<$0.001' },
       { label: 'Finality', value: '~12.8s' },
-      { label: 'Filter Verdict', value: 'SIGNAL' },
+      { label: 'Filter Profile', value: 'CASE STUDY' },
     ],
     checklist: [
       'Real Usage: High DEX volume-to-TVL velocity without artificial locks',
@@ -305,8 +305,9 @@ export interface PartnerProtocol {
   handle: string;
   domain: string;
   focus: string;
-  status: 'SIGNAL' | 'VERIFIED' | 'MONITORED';
+  status: 'CASE STUDY' | 'TRACKED' | 'WATCHLIST';
   summary: string;
+  auditUrl?: string;
   glyph: 'solana' | 'crown' | 'vortex' | 'cube' | 'shield' | 'pulse';
 }
 
@@ -317,8 +318,8 @@ export const PARTNER_PROTOCOLS: PartnerProtocol[] = [
     handle: '@solana',
     domain: 'L1 Execution',
     focus: '400ms slot pipeline, Sealevel parallelism & QUIC QoS',
-    status: 'SIGNAL',
-    summary: 'Flagship L1 case study for high-throughput load testing and local fee markets.',
+    status: 'CASE STUDY',
+    summary: 'L1 case study for high-throughput load testing and local fee markets.',
     glyph: 'solana',
   },
   {
@@ -327,8 +328,8 @@ export const PARTNER_PROTOCOLS: PartnerProtocol[] = [
     handle: '@jito_sol',
     domain: 'MEV & Staking',
     focus: 'Out-of-protocol blockspace auctions & validator tip routing',
-    status: 'VERIFIED',
-    summary: 'Audited validator tip distribution and stake-weighted bundle inclusion mechanics.',
+    status: 'TRACKED',
+    summary: 'Reviewed validator tip distribution and stake-weighted bundle inclusion mechanics.',
     glyph: 'crown',
   },
   {
@@ -337,8 +338,8 @@ export const PARTNER_PROTOCOLS: PartnerProtocol[] = [
     handle: '@JupiterExchange',
     domain: 'Liquidity Routing',
     focus: 'Cross-venue routing efficiency and perpetuals risk engine',
-    status: 'SIGNAL',
-    summary: 'Benchmark for organic swap fee capture and slippage minimization under load.',
+    status: 'CASE STUDY',
+    summary: 'Case study for organic swap fee capture and slippage minimization under load.',
     glyph: 'vortex',
   },
   {
@@ -347,7 +348,7 @@ export const PARTNER_PROTOCOLS: PartnerProtocol[] = [
     handle: '@helium',
     domain: 'DePIN Network',
     focus: 'Data credit burn-and-mint equilibrium & real carrier offload',
-    status: 'VERIFIED',
+    status: 'TRACKED',
     summary: 'Real-world hardware usage telemetry replacing speculative token emissions.',
     glyph: 'cube',
   },
@@ -357,8 +358,8 @@ export const PARTNER_PROTOCOLS: PartnerProtocol[] = [
     handle: '@KaminoFinance',
     domain: 'Credit & Vaults',
     focus: 'Automated CLMM liquidity & isolated borrow risk parameters',
-    status: 'VERIFIED',
-    summary: 'Stress-tested liquidation thresholds and oracle latency tolerances.',
+    status: 'TRACKED',
+    summary: 'Evaluated liquidation thresholds and oracle latency tolerances.',
     glyph: 'shield',
   },
   {
@@ -367,8 +368,8 @@ export const PARTNER_PROTOCOLS: PartnerProtocol[] = [
     handle: '@PythNetwork',
     domain: 'Oracle Infra',
     focus: 'Pull-based high-frequency price feeds & confidence intervals',
-    status: 'MONITORED',
-    summary: 'Evaluated sub-second price updates during sudden cross-exchange volatility.',
+    status: 'WATCHLIST',
+    summary: 'Tracked sub-second price updates during sudden cross-exchange volatility.',
     glyph: 'pulse',
   },
 ];
