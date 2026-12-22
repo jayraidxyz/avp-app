@@ -10,10 +10,12 @@ import {
   ArrowRight,
   BookMarked,
   Compass,
+  MoveHorizontal,
   Play,
   Sparkles,
   Terminal,
   Wand2,
+  X,
 } from 'lucide-react';
 import { CrownIcon } from '../components/ui/CrownIcon';
 import { CrossoverScene } from '../components/CrossoverScene';
@@ -50,6 +52,8 @@ const TOX_STEPS = [
   { num: '03', label: 'Diagnostic Lab', detail: '5-stage live token screening' },
 ];
 
+const SWIPE_HINT_KEY = 'crossover_swipe_hint_seen_v1';
+
 export const CrossoverPage: React.FC<CrossoverPageProps> = ({
   onSelectTab,
   onOpenWizard,
@@ -62,9 +66,26 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
   const [activeSide, setActiveSide] = useState<CrossoverSide>('toxicology');
   const [flashState, setFlashState] = useState<{ side: CrossoverSide; key: number } | null>(null);
   const [flashNonce, setFlashNonce] = useState(0);
+  const [showSwipeHint, setShowSwipeHint] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem(SWIPE_HINT_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
   const [isDesktopWidth, setIsDesktopWidth] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true,
   );
+
+  const dismissSwipeHint = useCallback(() => {
+    setShowSwipeHint(false);
+    try {
+      window.localStorage.setItem(SWIPE_HINT_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 640px)');
@@ -76,6 +97,7 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
 
   const switchSide = useCallback(
     (nextSide: CrossoverSide) => {
+      dismissSwipeHint();
       setActiveSide((prev) => {
         if (prev === nextSide) return prev;
         setFlashNonce((n) => n + 1);
@@ -85,7 +107,7 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
         return nextSide;
       });
     },
-    [prefersReducedMotion],
+    [prefersReducedMotion, dismissSwipeHint],
   );
 
   // Clear radial flash overlay cleanly after fade duration
@@ -413,8 +435,9 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
           </motion.div>
         </div>
 
-        {/* Controls Row: Pill Toggle + Keyboard/Touch Hint */}
-        <div className="mt-3 sm:mt-4 flex flex-col items-center gap-3">
+        {/* Controls Row: Pill Toggle + Hint */}
+        <div className="mt-3 sm:mt-4 flex flex-col items-center gap-3 px-2">
+
           <div
             role="group"
             aria-label="Switch Crossover active system"
@@ -459,8 +482,15 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
             </button>
           </div>
 
-          <p className="font-mono-handle text-xs text-[#B3B3B3] text-center">
-            ← → keys to slide · drag or tap the cards on mobile
+          <p className="font-mono-handle text-xs text-[#B3B3B3] text-center flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+            <span className="inline-flex items-center gap-1">
+              <MoveHorizontal className="w-3.5 h-3.5 text-[#E06C47]" aria-hidden="true" />
+              <span>Swipe or drag cards</span>
+            </span>
+            <span aria-hidden="true" className="text-[#52525B]">·</span>
+            <span>← → arrow keys</span>
+            <span aria-hidden="true" className="text-[#52525B]">·</span>
+            <span>tap dimmed card</span>
           </p>
         </div>
       </div>
@@ -506,6 +536,83 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
           </div>
         )}
       </div>
+
+      {/* Floating Introduction Guide Overlay (never shifts stage layout) */}
+      <AnimatePresence>
+        {showSwipeHint && (
+          <div className="pointer-events-none fixed z-40 left-3 right-3 top-[4.75rem] sm:top-auto sm:left-auto sm:right-6 sm:bottom-16 flex justify-center sm:justify-end">
+            <motion.aside
+              role="status"
+              aria-live="polite"
+              aria-label="Introduction swipe guide"
+              initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.96 }}
+              transition={prefersReducedMotion ? { duration: 0.15 } : { duration: 0.25, ease: 'easeOut' }}
+              className="pointer-events-auto w-full max-w-[340px] rounded-2xl bg-[#0B0B0F]/92 border border-white/20 hover:border-white/35 hover:-translate-y-0.5 backdrop-blur-xl p-3.5 shadow-[0_18px_48px_rgba(0,0,0,0.72),0_0_28px_rgba(224,108,71,0.14)] transition-[border-color,transform,box-shadow]"
+            >
+              <div className="flex items-start gap-3">
+                <motion.span
+                  aria-hidden="true"
+                  animate={prefersReducedMotion ? undefined : { x: [-5, 5, -5] }}
+                  transition={
+                    prefersReducedMotion
+                      ? undefined
+                      : { duration: 1.8, repeat: Infinity, ease: 'easeInOut' }
+                  }
+                  className="shrink-0 mt-0.5 w-9 h-9 rounded-full bg-gradient-to-r from-[#E62B2B]/30 to-[#E06C47]/30 border border-white/15 flex items-center justify-center text-white"
+                >
+                  <MoveHorizontal className="w-4 h-4" />
+                </motion.span>
+
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono-handle text-[11px] uppercase tracking-[0.14em] text-[#E06C47]">
+                      Intro Guide
+                    </span>
+                    <button
+                      type="button"
+                      onClick={dismissSwipeHint}
+                      aria-label="Dismiss introduction guide"
+                      className="-mr-1 -mt-1 min-h-[32px] min-w-[32px] rounded-full hover:bg-white/10 flex items-center justify-center text-[#B3B3B3] hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <p className="text-xs font-jakarta font-semibold text-white leading-snug">
+                    Swipe to switch between Toxicology &amp; AVP100x
+                  </p>
+                  <p className="text-[11px] text-[#D4D4D8] leading-snug">
+                    Drag left/right, tap the dimmed card, or use ← → keys.
+                  </p>
+                  <div className="flex items-center gap-2 pt-1.5">
+                    {onOpenGuide && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          dismissSwipeHint();
+                          onOpenGuide();
+                        }}
+                        className="min-h-[34px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
+                      >
+                        <Compass className="w-3.5 h-3.5 text-[#E06C47]" />
+                        <span>Full Guide</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={dismissSwipeHint}
+                      className="min-h-[34px] px-3 rounded-full bg-[#E06C47] hover:bg-[#ea7d5a] text-[11px] font-jakarta font-semibold text-[#0A0A0B] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      Got it
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
     </section>
   );
 
