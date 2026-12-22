@@ -15,6 +15,9 @@ export const STORAGE_KEYS = {
   SCAN_RESULTS: 'toxicology_scan_results_v1',
   TRACK_RECORD: 'toxicology_track_record_v1',
   SCORECARD_PROVENANCE: 'toxicology_scorecard_provenance_v1',
+  WATCHLIST: 'toxicology_lab_watchlist_v1',
+  PROMPT_PRESETS: 'avp100x_prompt_presets_v1',
+  PROMPT_HISTORY: 'avp100x_prompt_history_v1',
 } as const;
 
 export type ScorecardAxisSource = 'manual' | 'data-suggested';
@@ -125,6 +128,11 @@ export const scanResultStore = {
   append: (result: ScanResult, maxEntries = 100): ScanResult[] => {
     const existing = scanResultStore.list().filter((r) => r.id !== result.id);
     const next = [result, ...existing].slice(0, maxEntries);
+    storage.set(STORAGE_KEYS.SCAN_RESULTS, next);
+    return next;
+  },
+  remove: (id: string): ScanResult[] => {
+    const next = scanResultStore.list().filter((r) => r.id !== id);
     storage.set(STORAGE_KEYS.SCAN_RESULTS, next);
     return next;
   },

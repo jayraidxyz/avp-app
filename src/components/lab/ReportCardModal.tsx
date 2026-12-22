@@ -4,10 +4,16 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileDown,
+  FileJson,
   Image as ImageIcon,
   X,
 } from 'lucide-react';
 import type { ScanResult } from '../../types/screening';
+import {
+  exportTokenScansAsJson,
+  exportTokenScansAsPdf,
+} from '../../utils/auditExport';
 import { formatVerdictLabel } from '../../utils/labScanner';
 import {
   ReportCardVariant,
@@ -125,6 +131,20 @@ export const ReportCardModal: React.FC<ReportCardModalProps> = ({
     }
   };
 
+  const handleExportJson = () => {
+    const res = exportTokenScansAsJson([scan], {
+      [scan.id]: { tokenName, tokenSymbol },
+    });
+    setStatusMsg(res.ok ? `Exported ${res.filename}` : res.error || 'JSON export failed.');
+  };
+
+  const handleExportPdf = () => {
+    const res = exportTokenScansAsPdf([scan], {
+      [scan.id]: { tokenName, tokenSymbol },
+    });
+    setStatusMsg(res.ok ? `Exported ${res.filename}` : res.error || 'PDF export failed.');
+  };
+
   return (
     <div
       role="dialog"
@@ -222,6 +242,24 @@ export const ReportCardModal: React.FC<ReportCardModalProps> = ({
           >
             <Copy className="w-4 h-4" />
             <span>Copy summary text</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="min-h-[44px] px-4 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+          >
+            <FileJson className="w-4 h-4 text-[#FF554A]" />
+            <span>Export JSON</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            className="min-h-[44px] px-4 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E10000] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+          >
+            <FileDown className="w-4 h-4 text-[#FF554A]" />
+            <span>Export PDF Summary</span>
           </button>
 
           <a

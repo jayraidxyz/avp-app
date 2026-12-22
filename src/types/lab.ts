@@ -233,4 +233,13 @@ export interface WatchlistItem {
   savedAt: number;
   flagsObserved: number;
   coverage: string;
+  verdict?: 'SAFE_LOOKING' | 'TOXIC' | 'UNVERIFIED' | null;
+  score?: number | null;
+  lastScannedAt?: string | null;
+  prevFlagsObserved?: number | null;
+  prevCoverage?: string | null;
+  prevVerdict?: 'SAFE_LOOKING' | 'TOXIC' | 'UNVERIFIED' | null;
+  prevScore?: number | null;
+  prevScannedAt?: string | null;
+  rescanCount?: number;
 }

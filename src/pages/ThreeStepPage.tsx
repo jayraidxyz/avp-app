@@ -5,6 +5,8 @@ import {
   Brain,
   CheckCircle2,
   Database,
+  FileDown,
+  FileJson,
   Sparkles,
   Trash2,
   Zap,
@@ -17,6 +19,10 @@ import {
   type ScorecardAxisMetadata,
   type ScorecardProvenanceRecord,
 } from '../lib/storage';
+import {
+  exportProtocolAuditsAsJson,
+  exportProtocolAuditsAsPdf,
+} from '../utils/auditExport';
 import { ClayCard } from '../components/ui/ClayCard';
 import { CrownIcon } from '../components/ui/CrownIcon';
 import { ActionButton } from '../components/ui/ActionButton';
@@ -130,6 +136,10 @@ export const ThreeStepPage: React.FC<ThreeStepPageProps> = ({
     text: string;
   } | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [exportStatus, setExportStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     const saved = scorecardProvenanceStore.getForProtocol(protocolName);
@@ -422,6 +432,27 @@ export const ThreeStepPage: React.FC<ThreeStepPageProps> = ({
 
   const provenanceMap = scorecardProvenanceStore.getMap();
 
+  const handleExportAudits = (
+    targetAudits: SavedAudit[],
+    format: 'json' | 'pdf',
+  ) => {
+    const res =
+      format === 'json'
+        ? exportProtocolAuditsAsJson(targetAudits, provenanceMap)
+        : exportProtocolAuditsAsPdf(targetAudits, provenanceMap);
+    if (res.ok) {
+      setExportStatus({
+        ok: true,
+        message: `Exported ${res.filename}`,
+      });
+    } else {
+      setExportStatus({
+        ok: false,
+        message: res.error || `Unable to export ${format.toUpperCase()} report.`,
+      });
+    }
+  };
+
   return (
     <div className="space-y-8">
       <div className="space-y-1.5">
@@ -685,9 +716,46 @@ export const ThreeStepPage: React.FC<ThreeStepPageProps> = ({
 
         {/* Saved Protocol Audits from Firestore */}
         <div className="lg:col-span-5 space-y-3">
-          <h2 className="font-heading font-bold text-sm uppercase tracking-wider text-[#B3B3B3]">
-            Saved Protocol Audits (Saved Vault)
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-heading font-bold text-sm uppercase tracking-wider text-[#B3B3B3]">
+              Saved Protocol Audits (Saved Vault)
+            </h2>
+            {audits.length > 0 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExportAudits(audits, 'json')}
+                  aria-label="Export all saved protocol audits as formatted JSON"
+                  className="min-h-[44px] px-3 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                >
+                  <FileJson className="w-3.5 h-3.5 text-[#FF554A]" />
+                  <span>Export JSON</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportAudits(audits, 'pdf')}
+                  aria-label="Export all saved protocol audits as PDF summary"
+                  className="min-h-[44px] px-3 rounded-full bg-[#E10000] hover:bg-[#FF2A1F] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>Export PDF</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {exportStatus && (
+            <p
+              role={exportStatus.ok ? 'status' : 'alert'}
+              className={`rounded-xl border px-3 py-2 text-xs font-mono-handle ${
+                exportStatus.ok
+                  ? 'bg-[#050505] border-emerald-400/40 text-emerald-300'
+                  : 'bg-[#050505] border-[#E10000] text-[#FF554A]'
+              }`}
+            >
+              {exportStatus.message}
+            </p>
+          )}
 
           {!isSignedIn ? (
             <MascotMoment
@@ -756,14 +824,36 @@ export const ThreeStepPage: React.FC<ThreeStepPageProps> = ({
                           </h3>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => onDeleteAudit(a.id)}
-                          aria-label={`Delete audit for ${a.protocolName}`}
-                          className="min-h-[44px] min-w-[44px] rounded-full bg-[#161616] border border-[#2A2A2A] text-[#B3B3B3] hover:text-[#FF554A] hover:border-[#E10000] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleExportAudits([a], 'json')}
+                            aria-label={`Export audit for ${a.protocolName} as JSON`}
+                            title="Export JSON"
+                            className="min-h-[44px] px-2.5 rounded-full bg-[#161616] border border-[#2A2A2A] text-[#D4D4D4] hover:text-white hover:border-white text-xs font-mono-handle font-bold inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                          >
+                            <FileJson className="w-3.5 h-3.5 text-[#FF554A]" />
+                            <span>JSON</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleExportAudits([a], 'pdf')}
+                            aria-label={`Export audit for ${a.protocolName} as PDF summary`}
+                            title="Export PDF Summary"
+                            className="min-h-[44px] px-2.5 rounded-full bg-[#161616] border border-[#2A2A2A] text-[#D4D4D4] hover:text-white hover:border-[#E10000] text-xs font-mono-handle font-bold inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                          >
+                            <FileDown className="w-3.5 h-3.5 text-[#FF554A]" />
+                            <span>PDF</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteAudit(a.id)}
+                            aria-label={`Delete audit for ${a.protocolName}`}
+                            className="min-h-[44px] min-w-[44px] rounded-full bg-[#161616] border border-[#2A2A2A] text-[#B3B3B3] hover:text-[#FF554A] hover:border-[#E10000] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                       <p className="text-sm text-[#D4D4D4] leading-relaxed">{a.notes}</p>
                       {prov && (

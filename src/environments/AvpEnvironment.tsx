@@ -2,24 +2,28 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookmarkPlus,
   BookMarked,
   Check,
+  Clock,
   Compass,
   Copy,
   Download,
   FlaskConical,
-  Layers,
+  History,
   Loader2,
   Send,
   ShieldAlert,
   Sparkles,
   Terminal,
+  Trash2,
   Wand2,
   X,
 } from 'lucide-react';
 import { useEnvironment } from '../context/EnvironmentContext';
+import { useCloudVault } from '../context/CloudVaultContext';
 import { CrownIcon } from '../components/ui/CrownIcon';
-import type { AvpSection, NavTab, ViewingMode } from '../types';
+import type { AvpSection, NavTab, PromptModel, ViewingMode } from '../types';
 
 interface AvpEnvironmentProps {
   onOpenGuide?: () => void;
@@ -111,13 +115,30 @@ export const AvpEnvironment: React.FC<AvpEnvironmentProps> = ({ onOpenGuide }) =
     switchEnvironment,
   } = useEnvironment();
 
+  const {
+    cloudSynced,
+    scans,
+    watchlist,
+    promptPresets,
+    promptHistory,
+    savePromptPreset,
+    removePromptPreset,
+    recordPromptRun,
+    removePromptRun,
+    clearPromptHistory,
+  } = useCloudVault();
+
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [model, setModel] = useState<'gemini-4-hydrogen' | 'gemini-3.1-flash-lite'>(
-    'gemini-4-hydrogen',
-  );
+  const [model, setModel] = useState<PromptModel>('gemini-4-hydrogen');
   const [studioOutput, setStudioOutput] = useState<string>('');
   const [studioError, setStudioError] = useState<string | null>(null);
   const [studioLoading, setStudioLoading] = useState(false);
+
+  const [presetSaveOpen, setPresetSaveOpen] = useState(false);
+  const [presetTitle, setPresetTitle] = useState('');
+  const [presetCategory, setPresetCategory] = useState('Custom');
+  const [presetNotice, setPresetNotice] = useState<string | null>(null);
+  const [studioSideTab, setStudioSideTab] = useState<'presets' | 'history'>('presets');
 
   const [workspaceName, setWorkspaceName] = useState('AVP100x Production Team');
   const [targetStack, setTargetStack] = useState<'TypeScript + React' | 'Next.js App Router' | 'Solana Web3'>('TypeScript + React');
@@ -126,7 +147,16 @@ export const AvpEnvironment: React.FC<AvpEnvironmentProps> = ({ onOpenGuide }) =
 
   const [sandboxTokenInput, setSandboxTokenInput] = useState('BONK');
   const [pendingHandoff, setPendingHandoff] = useState<PendingLabHandoff | null>(null);
+  const [skipHandoffConfirm, setSkipHandoffConfirm] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('avp_skip_lab_confirm') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [brandKitFailed, setBrandKitFailed] = useState(false);
+
+  const latestScan = scans[0] ?? null;
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -158,13 +188,36 @@ export const AvpEnvironment: React.FC<AvpEnvironmentProps> = ({ onOpenGuide }) =
       if (!res.ok) {
         setStudioError(data?.error || 'Prompt execution returned an error.');
       } else {
-        setStudioOutput(data?.text || '');
+        const outputText = data?.text || '';
+        setStudioOutput(outputText);
+        if (outputText) {
+          void recordPromptRun({
+            prompt: promptDraft.trim(),
+            response: outputText,
+            model,
+          });
+        }
       }
     } catch {
       setStudioError('Unable to reach /api/gemini/chat.');
     } finally {
       setStudioLoading(false);
     }
+  };
+
+  const handleSavePreset = async () => {
+    if (!promptDraft.trim()) return;
+    const saved = await savePromptPreset({
+      title: presetTitle.trim() || `Preset ${promptPresets.length + 1}`,
+      category: presetCategory.trim() || 'Custom',
+      prompt: promptDraft.trim(),
+      model,
+    });
+    setPresetTitle('');
+    setPresetSaveOpen(false);
+    setStudioSideTab('presets');
+    setPresetNotice(`Saved "${saved.title}"${cloudSynced ? ' to cloud vault' : ' locally'}.`);
+    window.setTimeout(() => setPresetNotice(null), 2600);
   };
 
   const generatedSpec = `# CLAUDE.md — ${workspaceName || 'AVP100x Workspace'}
@@ -182,11 +235,25 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
     const a = document.createElement('a');
     a.href = url;
     a.download = 'CLAUDE.md';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const executeLabTransition = (target: PendingLabHandoff) => {
+    switchEnvironment('lab', {
+      labTab: target.labTab,
+      scanInput: target.scanInput,
+      reason: `Launched from AVP100x · ${target.title}`,
+    });
   };
 
   const requestLabTransition = (handoff: PendingLabHandoff) => {
+    if (skipHandoffConfirm) {
+      executeLabTransition(handoff);
+      return;
+    }
     setPendingHandoff(handoff);
   };
 
@@ -194,11 +261,7 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
     if (!pendingHandoff) return;
     const target = pendingHandoff;
     setPendingHandoff(null);
-    switchEnvironment('lab', {
-      labTab: target.labTab,
-      scanInput: target.scanInput,
-      reason: `Launched from AVP100x · ${target.title}`,
-    });
+    executeLabTransition(target);
   };
 
   return (
@@ -210,7 +273,7 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
           <button
             type="button"
             onClick={() => switchEnvironment('landing')}
-            aria-label="Return to AVP100x split-screen introduction"
+            aria-label="Return to Crossover home"
             className="min-h-[44px] flex items-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47] rounded-lg px-1"
           >
             <CrownIcon className="w-5 h-5 stroke-[#E06C47]" />
@@ -272,7 +335,7 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
               className="inline-flex items-center gap-1 text-[#E06C47] hover:underline font-medium min-h-[32px] whitespace-nowrap"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Split-Screen Intro</span>
+              <span>Crossover Home</span>
             </button>
             <span aria-hidden="true">/</span>
             <span className="text-white font-medium">AVP100x Primary Platform</span>
@@ -406,12 +469,19 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
 
                 <div className="p-6 flex-1 flex flex-col justify-between gap-4">
                   <div className="space-y-2">
-                    <div className="flex items-center gap-2 text-xs text-[#B4B4BE]">
-                      <span className="text-[#E06C47] font-medium">Sandbox Bridge</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {viewingMode === 'here' ? 'HERE Mode (Single Shell)' : 'THERE Mode (Separate Route)'}
-                      </span>
+                    <div className="flex items-center justify-between gap-2 text-xs text-[#B4B4BE]">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[#E06C47] font-medium">Sandbox Bridge</span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {viewingMode === 'here' ? 'HERE Mode' : 'THERE Mode'}
+                        </span>
+                      </div>
+                      {(scans.length > 0 || watchlist.length > 0) && (
+                        <span className="font-mono-handle text-[11px] text-[#D4D4D8]">
+                          {scans.length} scan{scans.length === 1 ? '' : 's'} · {watchlist.length} watched
+                        </span>
+                      )}
                     </div>
                     <h2 className="font-jakarta font-bold text-xl text-white">
                       Controlled Companion Lab Handoff
@@ -421,7 +491,36 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
                     </p>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                  {latestScan && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        requestLabTransition({
+                          title: `Resume "${latestScan.input}" in Companion Lab`,
+                          description:
+                            'Re-open your latest saved token scan inside the Companion Lab 3D scanner workspace.',
+                          labTab: 'lab',
+                          scanInput: latestScan.input,
+                        })
+                      }
+                      className="w-full min-h-[44px] rounded-xl bg-[#0B0B0E] border border-white/15 hover:border-[#E62B2B]/65 px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B]"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-mono-handle text-[#B4B4BE]">
+                          Latest Lab Scan · {latestScan.verdict === 'SAFE_LOOKING' ? 'SAFE-LOOKING' : latestScan.verdict}
+                        </div>
+                        <div className="text-sm font-semibold text-white truncate">
+                          {latestScan.input}
+                        </div>
+                      </div>
+                      <span className="text-xs font-mono-handle text-[#FF554A] inline-flex items-center gap-1 shrink-0">
+                        <span>Resume</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </span>
+                    </button>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
                     <button
                       type="button"
                       onClick={() =>
@@ -430,10 +529,10 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
                           description:
                             'Run live on-chain token authority, LP ratio, and concentration checks inside the Companion Lab 3D scanner.',
                           labTab: 'lab',
-                          scanInput: 'BONK',
+                          scanInput: latestScan?.input || 'BONK',
                         })
                       }
-                      className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#191920] border border-[#E62B2B]/55 hover:bg-[#E62B2B] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                      className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#191920] border border-[#E62B2B]/55 hover:bg-[#E62B2B] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B]"
                     >
                       <FlaskConical className="w-4 h-4 shrink-0" />
                       <span>Launch 3D Scanner in Lab</span>
@@ -441,15 +540,8 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
 
                     <button
                       type="button"
-                      onClick={() =>
-                        requestLabTransition({
-                          title: 'Crossover Showcase Stage',
-                          description:
-                            'Inspect the side-by-side Toxicology × AVP100x interactive showcase inside the Lab workspace.',
-                          labTab: 'crossover',
-                        })
-                      }
-                      className="min-h-[44px] px-4 rounded-xl bg-white/5 border border-white/15 hover:border-white/40 text-white text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
+                      onClick={() => switchEnvironment('landing')}
+                      className="min-h-[44px] px-4 rounded-xl bg-white/5 border border-white/15 hover:border-white/40 text-white text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
                     >
                       <span>Crossover</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -648,17 +740,26 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
                       key={wf.id}
                       type="button"
                       onClick={() => setPromptDraft(wf.prompt)}
-                      className="min-h-[38px] px-3 rounded-lg bg-white/5 border border-white/10 hover:border-[#E06C47]/60 text-xs text-[#D4D4D8]"
+                      className="min-h-[40px] px-3 rounded-lg bg-white/5 border border-white/10 hover:border-[#E06C47]/60 text-xs text-[#D4D4D8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
                     >
                       {wf.category}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    disabled={!promptDraft.trim()}
+                    onClick={() => setPresetSaveOpen((prev) => !prev)}
+                    className="min-h-[40px] px-3 rounded-lg border border-[#E06C47]/50 hover:bg-[#E06C47]/15 disabled:opacity-40 text-xs font-medium text-[#F5B099] inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    <span>Save as Preset</span>
+                  </button>
                 </div>
 
                 <button
                   type="submit"
                   disabled={studioLoading || !promptDraft.trim()}
-                  className="min-h-[44px] px-6 rounded-full bg-[#E06C47] hover:bg-[#ea7d5a] disabled:opacity-50 text-[#09090B] font-jakarta font-bold text-sm inline-flex items-center gap-2 transition-colors"
+                  className="min-h-[44px] px-6 rounded-full bg-[#E06C47] hover:bg-[#ea7d5a] disabled:opacity-50 text-[#09090B] font-jakarta font-bold text-sm inline-flex items-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
                 >
                   {studioLoading ? (
                     <>
@@ -673,6 +774,51 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
                   )}
                 </button>
               </div>
+
+              {presetSaveOpen && (
+                <div className="rounded-xl bg-[#070709] border border-[#E06C47]/40 p-4 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      value={presetTitle}
+                      onChange={(e) => setPresetTitle(e.target.value)}
+                      placeholder="Preset title..."
+                      aria-label="Preset title"
+                      className="sm:col-span-2 min-h-[40px] rounded-lg bg-[#111115] border border-white/15 px-3 text-sm text-white placeholder:text-[#71717A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
+                    />
+                    <input
+                      type="text"
+                      value={presetCategory}
+                      onChange={(e) => setPresetCategory(e.target.value)}
+                      placeholder="Category"
+                      aria-label="Preset category"
+                      className="min-h-[40px] rounded-lg bg-[#111115] border border-white/15 px-3 text-sm text-white placeholder:text-[#71717A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPresetSaveOpen(false)}
+                      className="min-h-[40px] px-3.5 rounded-lg border border-white/15 text-xs text-[#D4D4D8] hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSavePreset()}
+                      className="min-h-[40px] px-4 rounded-lg bg-[#E06C47] hover:bg-[#ea7d5a] text-[#09090B] text-xs font-bold"
+                    >
+                      Save Preset
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {presetNotice && (
+                <p role="status" className="text-xs font-mono-handle text-[#F5B099]">
+                  {presetNotice}
+                </p>
+              )}
 
               {studioError && (
                 <div
@@ -690,7 +836,7 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
                     <button
                       type="button"
                       onClick={() => handleCopy('studio-out', studioOutput)}
-                      className="min-h-[36px] px-3 rounded-full border border-white/15 text-xs text-white inline-flex items-center gap-1.5"
+                      className="min-h-[40px] px-3 rounded-full border border-white/15 text-xs text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
                     >
                       {copiedId === 'studio-out' ? (
                         <>
@@ -712,48 +858,189 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
               )}
             </form>
 
-            {/* Controlled Sandbox Handoff Sidebar */}
-            <aside className="lg:col-span-4 rounded-2xl bg-[#111115] border border-white/10 p-6 space-y-4">
-              <div className="flex items-center gap-2 text-xs font-mono-handle text-[#FF554A] uppercase tracking-wider">
-                <FlaskConical className="w-4 h-4" />
-                <span>Sandbox Handoff</span>
+            {/* Right Sidebar: Presets & Run History + Controlled Sandbox Handoff */}
+            <aside className="lg:col-span-4 space-y-5">
+              {/* Saved Presets & Execution History Panel */}
+              <div className="rounded-2xl bg-[#111115] border border-white/10 p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div role="tablist" aria-label="Prompt Studio library" className="inline-flex rounded-lg bg-[#070709] p-0.5 border border-white/10">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={studioSideTab === 'presets'}
+                      onClick={() => setStudioSideTab('presets')}
+                      className={`min-h-[36px] px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                        studioSideTab === 'presets'
+                          ? 'bg-[#E06C47] text-[#09090B] font-semibold'
+                          : 'text-[#B4B4BE] hover:text-white'
+                      }`}
+                    >
+                      <BookMarked className="w-3.5 h-3.5" />
+                      <span>Presets ({promptPresets.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={studioSideTab === 'history'}
+                      onClick={() => setStudioSideTab('history')}
+                      className={`min-h-[36px] px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                        studioSideTab === 'history'
+                          ? 'bg-[#E06C47] text-[#09090B] font-semibold'
+                          : 'text-[#B4B4BE] hover:text-white'
+                      }`}
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      <span>History ({promptHistory.length})</span>
+                    </button>
+                  </div>
+
+                  {studioSideTab === 'history' && promptHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void clearPromptHistory()}
+                      className="min-h-[36px] px-2 text-xs text-[#B4B4BE] hover:text-[#F5B099]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {studioSideTab === 'presets' ? (
+                  promptPresets.length === 0 ? (
+                    <p className="text-xs text-[#B4B4BE] leading-relaxed py-2">
+                      No saved presets yet. Click <span className="text-white">Save as Preset</span> to keep reusable prompts {cloudSynced ? 'synced across devices' : 'in this browser'}.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
+                      {promptPresets.map((preset) => (
+                        <li
+                          key={preset.id}
+                          className="rounded-xl bg-[#070709] border border-white/10 hover:border-[#E06C47]/50 p-3 flex items-start justify-between gap-2 transition-colors"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPromptDraft(preset.prompt);
+                              setModel(preset.model);
+                              setPresetNotice(`Loaded preset "${preset.title}".`);
+                              window.setTimeout(() => setPresetNotice(null), 2000);
+                            }}
+                            className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47] rounded"
+                          >
+                            <div className="text-[11px] font-mono-handle text-[#E06C47] truncate">
+                              {preset.category} · {preset.model}
+                            </div>
+                            <div className="text-sm font-medium text-white truncate mt-0.5">
+                              {preset.title}
+                            </div>
+                            <div className="text-xs text-[#B4B4BE] line-clamp-2 mt-0.5">
+                              {preset.prompt}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete preset ${preset.title}`}
+                            onClick={() => void removePromptPreset(preset.id)}
+                            className="min-h-[36px] min-w-[36px] rounded-lg border border-white/10 hover:border-[#E06C47]/60 flex items-center justify-center text-[#B4B4BE] hover:text-[#F5B099] shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                ) : promptHistory.length === 0 ? (
+                  <p className="text-xs text-[#B4B4BE] leading-relaxed py-2">
+                    Executed prompts appear here so you can inspect or restore past runs.
+                  </p>
+                ) : (
+                  <ul className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
+                    {promptHistory.map((item) => (
+                      <li
+                        key={item.id}
+                        className="rounded-xl bg-[#070709] border border-white/10 hover:border-[#E06C47]/50 p-3 flex items-start justify-between gap-2 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPromptDraft(item.prompt);
+                            setStudioOutput(item.response);
+                            setModel(item.model);
+                          }}
+                          className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47] rounded"
+                        >
+                          <div className="flex items-center gap-1.5 text-[11px] font-mono-handle text-[#B4B4BE]">
+                            <Clock className="w-3 h-3 text-[#E06C47] shrink-0" />
+                            <span className="truncate">
+                              {new Date(item.createdAt).toLocaleString([], {
+                                month: 'short',
+                                day: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                          <div className="text-xs font-medium text-white line-clamp-2 mt-1">
+                            {item.prompt}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Delete history entry"
+                          onClick={() => void removePromptRun(item.id)}
+                          className="min-h-[36px] min-w-[36px] rounded-lg border border-white/10 hover:border-[#E06C47]/60 flex items-center justify-center text-[#B4B4BE] hover:text-[#F5B099] shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
-              <h2 className="font-jakarta font-bold text-lg text-white">
-                Need live on-chain verification?
-              </h2>
-              <p className="text-sm text-[#B4B4BE] leading-relaxed">
-                Transition to the Companion Lab to run real token authority, LP ratio, and holder telemetry checks without overwriting your prompt draft.
-              </p>
 
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-[#D4D4D8]">
-                  Token Ticker, Handle, or Contract
-                </span>
-                <input
-                  type="text"
-                  value={sandboxTokenInput}
-                  onChange={(e) => setSandboxTokenInput(e.target.value)}
-                  className="w-full min-h-[42px] rounded-xl bg-[#070709] border border-white/15 px-3 text-sm text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B]"
-                  placeholder="BONK or Solana mint address"
-                />
-              </label>
+              {/* Controlled Sandbox Handoff */}
+              <div className="rounded-2xl bg-[#111115] border border-white/10 p-6 space-y-4">
+                <div className="flex items-center gap-2 text-xs font-mono-handle text-[#FF554A] uppercase tracking-wider">
+                  <FlaskConical className="w-4 h-4" />
+                  <span>Sandbox Handoff</span>
+                </div>
+                <h2 className="font-jakarta font-bold text-lg text-white">
+                  Need live on-chain verification?
+                </h2>
+                <p className="text-sm text-[#B4B4BE] leading-relaxed">
+                  Transition to the Companion Lab to run real token authority, LP ratio, and holder telemetry checks without overwriting your prompt draft.
+                </p>
 
-              <button
-                type="button"
-                onClick={() =>
-                  requestLabTransition({
-                    title: `Screen "${sandboxTokenInput || 'BONK'}" in Companion Lab`,
-                    description:
-                      'AVP will initiate a controlled transition to /lab and pre-load your input inside the 5-stage 3D diagnostic scanner.',
-                    labTab: 'lab',
-                    scanInput: sandboxTokenInput.trim() || 'BONK',
-                  })
-                }
-                className="w-full min-h-[44px] px-4 rounded-full bg-[#191920] border border-[#E62B2B]/70 hover:bg-[#E62B2B] text-white font-jakarta font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors"
-              >
-                <span>Open in Lab Sandbox</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-[#D4D4D8]">
+                    Token Ticker, Handle, or Contract
+                  </span>
+                  <input
+                    type="text"
+                    value={sandboxTokenInput}
+                    onChange={(e) => setSandboxTokenInput(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl bg-[#070709] border border-white/15 px-3 text-sm text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B]"
+                    placeholder="BONK or Solana mint address"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    requestLabTransition({
+                      title: `Screen "${sandboxTokenInput || 'BONK'}" in Companion Lab`,
+                      description:
+                        'AVP will initiate a controlled transition to /lab and pre-load your input inside the 5-stage 3D diagnostic scanner.',
+                      labTab: 'lab',
+                      scanInput: sandboxTokenInput.trim() || 'BONK',
+                    })
+                  }
+                  className="w-full min-h-[44px] px-4 rounded-full bg-[#191920] border border-[#E62B2B]/70 hover:bg-[#E62B2B] text-white font-jakarta font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B]"
+                >
+                  <span>Open in Lab Sandbox</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
             </aside>
           </section>
         )}
@@ -1007,6 +1294,25 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
                 </strong>
               </div>
             </div>
+
+            <label className="min-h-[40px] flex items-center gap-2.5 text-xs text-[#D4D4D8] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={skipHandoffConfirm}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setSkipHandoffConfirm(checked);
+                  try {
+                    if (checked) window.sessionStorage.setItem('avp_skip_lab_confirm', '1');
+                    else window.sessionStorage.removeItem('avp_skip_lab_confirm');
+                  } catch {
+                    // Ignore storage restriction
+                  }
+                }}
+                className="w-4 h-4 accent-[#E62B2B]"
+              />
+              <span>Skip this confirmation for the rest of this session</span>
+            </label>
 
             <div className="flex items-center justify-end gap-2.5 pt-1">
               <button

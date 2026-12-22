@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BookMarked,
+  Compass,
   Play,
   Sparkles,
   Terminal,
@@ -22,6 +23,9 @@ export interface CrossoverPageProps {
   onSelectTab: (tab: AvpHubTab) => void;
   onOpenWizard: () => void;
   onOpenToxicology: (targetRoute?: 'lab' | 'archive') => void;
+  showTopBar?: boolean;
+  onOpenGuide?: () => void;
+  onEnterAvp?: () => void;
 }
 
 const CARD_SPRING = {
@@ -50,6 +54,9 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
   onSelectTab,
   onOpenWizard,
   onOpenToxicology,
+  showTopBar = false,
+  onOpenGuide,
+  onEnterAvp,
 }) => {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [activeSide, setActiveSide] = useState<CrossoverSide>('toxicology');
@@ -133,10 +140,12 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
   const isToxActive = activeSide === 'toxicology';
   const isAvpActive = activeSide === 'avp';
 
-  return (
+  const stageContent = (
     <section
       aria-labelledby="crossover-heading"
-      className="relative w-full min-h-[calc(100vh-4rem)] bg-[#050507] text-white overflow-hidden flex flex-col justify-between"
+      className={`relative w-full ${
+        showTopBar ? 'flex-1 min-h-[calc(100vh-4rem)]' : 'min-h-[calc(100vh-4rem)]'
+      } bg-[#050507] text-white overflow-hidden flex flex-col justify-between`}
     >
       {/* Shared Atmospheric Background Wash */}
       <div
@@ -498,5 +507,57 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
         )}
       </div>
     </section>
+  );
+
+  if (!showTopBar) {
+    return stageContent;
+  }
+
+  return (
+    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col overflow-x-hidden">
+      <header className="relative z-30 h-16 border-b border-white/10 bg-[#050507]/85 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
+            <CrownIcon className="w-4 h-4 sm:w-5 sm:h-5" glow />
+            <span className="font-jakarta font-bold text-sm sm:text-base tracking-tight text-white">
+              Toxicology <span className="text-[#E62B2B]">×</span>{' '}
+              <span className="text-[#E06C47]">Avp100x</span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenGuide && (
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                aria-label="Open platform guide"
+                className="hidden sm:inline-flex min-h-[40px] px-3 rounded-full border border-white/15 hover:border-white/35 text-xs font-medium text-[#D4D4D8] hover:text-white items-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
+              >
+                <Compass className="w-3.5 h-3.5 text-[#E06C47]" />
+                <span>Guide</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onOpenToxicology('lab')}
+              className="min-h-[40px] px-3.5 rounded-full border border-[#E62B2B]/55 hover:bg-[#E62B2B] text-xs font-heading font-bold text-white whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B]"
+            >
+              Open Lab
+            </button>
+
+            <button
+              type="button"
+              onClick={() => (onEnterAvp ? onEnterAvp() : onSelectTab('playbooks'))}
+              className="min-h-[40px] px-3.5 rounded-full bg-[#E06C47] hover:bg-[#ea7d5a] text-xs font-jakarta font-semibold text-[#0A0A0B] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              AVP100x
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {stageContent}
+    </div>
   );
 };

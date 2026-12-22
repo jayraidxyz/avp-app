@@ -12,10 +12,12 @@ import { DocumentReaderModal } from './components/DocumentReaderModal';
 import { NavigationGuideModal } from './components/NavigationGuideModal';
 import { AvpHubModal, type AvpModalView } from './components/crossover/AvpHubModal';
 import { EnvironmentProvider, useEnvironment } from './context/EnvironmentContext';
+import { CloudVaultProvider } from './context/CloudVaultContext';
 import { VeilTransitionCanvas } from './components/veil/VeilTransitionCanvas';
-import { LandingSplitPage } from './pages/LandingSplitPage';
+import { CrossoverPage } from './pages/CrossoverPage';
 import { AvpEnvironment } from './environments/AvpEnvironment';
 import { LabEnvironment } from './environments/LabEnvironment';
+import type { AvpHubTab, AvpSection } from './types';
 
 const GUIDE_SEEN_KEY = 'toxicology_nav_guide_seen_v1';
 
@@ -28,6 +30,7 @@ function DualEnvironmentRoot() {
 
   const {
     user,
+    profileReady,
     bookmarkedIds,
     audits,
     authError,
@@ -54,13 +57,31 @@ function DualEnvironmentRoot() {
   };
 
   return (
-    <>
+    <CloudVaultProvider user={user} profileReady={profileReady}>
       {/* Interactive Three.js Veil Transition Overlay */}
       <VeilTransitionCanvas />
 
-      {/* Dual-Environment Active Shell */}
       {environment === 'landing' && (
-        <LandingSplitPage onOpenGuide={() => setGuideOpen(true)} />
+        <CrossoverPage
+          showTopBar
+          onOpenGuide={() => setGuideOpen(true)}
+          onSelectTab={(tab: AvpHubTab) => {
+            const sectionMap: Record<AvpHubTab, AvpSection> = {
+              playbooks: 'workflows',
+              'prompt-lab': 'prompt-studio',
+              'whats-new': 'releases',
+            };
+            switchEnvironment('avp', { avpSection: sectionMap[tab] });
+          }}
+          onOpenWizard={() => switchEnvironment('avp', { avpSection: 'agent-setup' })}
+          onOpenToxicology={(targetRoute = 'lab') =>
+            switchEnvironment('lab', {
+              labTab: targetRoute,
+              reason: 'Entered Companion Lab via Crossover Home',
+            })
+          }
+          onEnterAvp={() => switchEnvironment('avp', { avpSection: 'overview' })}
+        />
       )}
 
       {environment === 'avp' && (
@@ -123,6 +144,10 @@ function DualEnvironmentRoot() {
         userEmail={user?.email}
         onClose={handleCloseGuide}
         onNavigate={(nextTab) => {
+          if (nextTab === 'crossover') {
+            switchEnvironment('landing');
+            return;
+          }
           if (environment !== 'lab') {
             switchEnvironment('lab', {
               labTab: nextTab,
@@ -134,7 +159,7 @@ function DualEnvironmentRoot() {
         }}
         onSignIn={signIn}
       />
-    </>
+    </CloudVaultProvider>
   );
 }
 

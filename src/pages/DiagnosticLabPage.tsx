@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  ArrowLeftRight,
   Bookmark,
   Compass,
+  FileDown,
   FileImage,
+  FileJson,
+  History,
   RefreshCw,
   Search,
   Sparkles,
@@ -30,7 +34,13 @@ import {
 } from '../utils/labParser';
 import type { ScanResult } from '../types/screening';
 import { scanResultStore, trackRecordStore } from '../lib/storage';
+import { useCloudVault } from '../context/CloudVaultContext';
 import { buildScanResultFromStages } from '../utils/labScanner';
+import {
+  exportTokenScansAsJson,
+  exportTokenScansAsPdf,
+  type ScanAuditContext,
+} from '../utils/auditExport';
 import { updateScanMetaTags } from '../utils/metaTags';
 import { ClayCard } from '../components/ui/ClayCard';
 import { CrownIcon } from '../components/ui/CrownIcon';
@@ -42,6 +52,7 @@ import { LabScannerStage } from '../components/lab/LabScannerStage';
 import { DiagnosticsTerminal } from '../components/lab/DiagnosticsTerminal';
 import { NewsAndXPanel } from '../components/lab/NewsAndXPanel';
 import { ReportCardModal } from '../components/lab/ReportCardModal';
+import { TokenCompareModal } from '../components/lab/TokenCompareModal';
 
 const WATCHLIST_KEY = 'toxicology_lab_watchlist_v1';
 
@@ -104,31 +115,36 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({
   const [aiRecapLoading, setAiRecapLoading] = useState(false);
   const [aiRecapError, setAiRecapError] = useState<string | null>(null);
 
+  const {
+    scans: savedScans,
+    watchlist,
+    cloudSynced,
+    saveScan,
+    removeScan,
+    saveWatchlistItem,
+    removeWatchlistItem,
+    syncTrackRecordEntry,
+  } = useCloudVault();
+
+  const [scanExportStatus, setScanExportStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareLeftId, setCompareLeftId] = useState<string | null>(null);
+  const [compareRightId, setCompareRightId] = useState<string | null>(null);
+
   const [watchlistError, setWatchlistError] = useState<string | null>(null);
-  const [watchlist, setWatchlist] = useState<WatchlistItem[]>(() => {
-    try {
-      const raw = localStorage.getItem(WATCHLIST_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? (parsed as WatchlistItem[]) : [];
-    } catch {
-      return [];
-    }
-  });
 
   const reloadWatchlist = () => {
     setWatchlistError(null);
     try {
       const raw = localStorage.getItem(WATCHLIST_KEY);
-      if (!raw) {
-        setWatchlist([]);
-        return;
-      }
+      if (!raw) return;
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) {
         throw new Error('Malformed watchlist data');
       }
-      setWatchlist(parsed as WatchlistItem[]);
     } catch {
       setWatchlistError('Unable to read Saved Watchlist from local storage.');
     }
@@ -409,15 +425,101 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({
     const key = `${selectedPair.pairAddress}:${lastUpdatedAt ?? 0}`;
     if (savedScanKeyRef.current === key) return;
     savedScanKeyRef.current = key;
-    scanResultStore.append(computedScanResult);
-    void trackRecordStore.logScan(computedScanResult);
+
+    void saveScan(computedScanResult);
+    void trackRecordStore.logScan(computedScanResult).then((entries) => {
+      const logged = entries.find((e) => e.scanId === computedScanResult.id);
+      if (logged) {
+        void syncTrackRecordEntry(logged, false);
+      }
+    });
+
+    // Automatic Scan Diff Tracking if this token is already on the Watchlist
+    const wlKey = `${selectedPair.chainId}:${selectedPair.baseToken.address}`;
+    const existingWl = watchlist.find((w) => w.key === wlKey);
+    if (existingWl) {
+      const updatedItem: WatchlistItem = {
+        ...existingWl,
+        pairAddress: selectedPair.pairAddress,
+        symbol: selectedPair.baseToken.symbol,
+        name: selectedPair.baseToken.name,
+        savedAt: Date.now(),
+        prevFlagsObserved: existingWl.flagsObserved,
+        prevCoverage: existingWl.coverage,
+        prevVerdict: existingWl.verdict ?? null,
+        prevScore: existingWl.score ?? null,
+        prevScannedAt: existingWl.lastScannedAt ?? new Date(existingWl.savedAt).toISOString(),
+        flagsObserved: flagsObservedCount,
+        coverage: `${dataCoverageCount}/5`,
+        verdict: computedScanResult.verdict,
+        score: computedScanResult.score,
+        lastScannedAt: computedScanResult.scannedAt,
+        rescanCount: (existingWl.rescanCount ?? 0) + 1,
+      };
+      void saveWatchlistItem(updatedItem);
+    }
+
     if (typeof window !== 'undefined') {
-      const nextUrl = `/?scan=${encodeURIComponent(computedScanResult.id)}&input=${encodeURIComponent(
+      const nextUrl = `/lab?scan=${encodeURIComponent(computedScanResult.id)}&input=${encodeURIComponent(
         computedScanResult.input,
       )}`;
       window.history.replaceState({}, '', nextUrl);
     }
-  }, [computedScanResult, selectedPair, lastUpdatedAt]);
+  }, [
+    computedScanResult,
+    selectedPair,
+    lastUpdatedAt,
+    saveScan,
+    syncTrackRecordEntry,
+    watchlist,
+    flagsObservedCount,
+    dataCoverageCount,
+    saveWatchlistItem,
+  ]);
+
+  const activeScanContextMap = useMemo<Record<string, ScanAuditContext>>(() => {
+    if (!activeScanResult || !selectedPair) return {};
+    return {
+      [activeScanResult.id]: {
+        tokenName: selectedPair.baseToken.name,
+        tokenSymbol: selectedPair.baseToken.symbol,
+      },
+    };
+  }, [activeScanResult, selectedPair]);
+
+  const handleExportScans = (
+    scans: ScanResult[],
+    format: 'json' | 'pdf',
+  ) => {
+    const res =
+      format === 'json'
+        ? exportTokenScansAsJson(scans, activeScanContextMap)
+        : exportTokenScansAsPdf(scans, activeScanContextMap);
+    setScanExportStatus({
+      ok: res.ok,
+      message: res.ok
+        ? `Exported ${res.filename}`
+        : res.error || `Unable to export ${format.toUpperCase()} report.`,
+    });
+  };
+
+  const handleRemoveSavedScan = (scanId: string) => {
+    void removeScan(scanId);
+    if (loadedSavedScan?.id === scanId) {
+      setLoadedSavedScan(null);
+    }
+  };
+
+  const openCompareModal = (left?: string | null, right?: string | null) => {
+    setCompareLeftId(left ?? savedScans[0]?.id ?? null);
+    setCompareRightId(
+      right ??
+        savedScans.find((s) => s.id !== (left ?? savedScans[0]?.id))?.id ??
+        savedScans[0]?.id ??
+        null,
+    );
+    setCompareOpen(true);
+  };
 
   // Dynamic document title & client-side meta tags per active scan
   useEffect(() => {
@@ -470,45 +572,36 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({
 
   const handleToggleWatchlist = () => {
     if (!selectedPair) return;
-    setWatchlist((prev) => {
-      const exists = prev.some((item) => item.key === pairKey);
-      const next = exists
-        ? prev.filter((item) => item.key !== pairKey)
-        : [
-            {
-              key: pairKey,
-              chainId: selectedPair.chainId,
-              address: selectedPair.baseToken.address,
-              pairAddress: selectedPair.pairAddress,
-              symbol: selectedPair.baseToken.symbol,
-              name: selectedPair.baseToken.name,
-              savedAt: Date.now(),
-              flagsObserved: flagsObservedCount,
-              coverage: `${dataCoverageCount}/5`,
-            },
-            ...prev,
-          ].slice(0, 20);
-      try {
-        localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
-        setWatchlistError(null);
-      } catch {
-        setWatchlistError('Unable to save watchlist change to local storage.');
-      }
-      return next;
-    });
+    const exists = watchlist.some((item) => item.key === pairKey);
+    if (exists) {
+      void removeWatchlistItem(pairKey);
+      return;
+    }
+    const item: WatchlistItem = {
+      key: pairKey,
+      chainId: selectedPair.chainId,
+      address: selectedPair.baseToken.address,
+      pairAddress: selectedPair.pairAddress,
+      symbol: selectedPair.baseToken.symbol,
+      name: selectedPair.baseToken.name,
+      savedAt: Date.now(),
+      flagsObserved: flagsObservedCount,
+      coverage: `${dataCoverageCount}/5`,
+      verdict: activeScanResult?.verdict ?? null,
+      score: activeScanResult?.score ?? null,
+      lastScannedAt: activeScanResult?.scannedAt ?? new Date().toISOString(),
+      prevFlagsObserved: null,
+      prevCoverage: null,
+      prevVerdict: null,
+      prevScore: null,
+      prevScannedAt: null,
+      rescanCount: 0,
+    };
+    void saveWatchlistItem(item);
   };
 
   const handleRemoveWatchlistItem = (key: string) => {
-    setWatchlist((prev) => {
-      const next = prev.filter((item) => item.key !== key);
-      try {
-        localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
-        setWatchlistError(null);
-      } catch {
-        setWatchlistError('Unable to update watchlist in local storage.');
-      }
-      return next;
-    });
+    void removeWatchlistItem(key);
   };
 
   const handleGenerateAiRecap = async () => {
@@ -842,6 +935,32 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({
                   .join(' · ')}
               />
               <div className="flex flex-wrap items-center justify-end gap-2">
+                {savedScans.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => openCompareModal(activeScanResult.id)}
+                    className="min-h-[44px] px-4 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                  >
+                    <ArrowLeftRight className="w-4 h-4 text-[#FF554A]" />
+                    <span>Compare</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleExportScans([activeScanResult], 'json')}
+                  className="min-h-[44px] px-4 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                >
+                  <FileJson className="w-4 h-4 text-[#FF554A]" />
+                  <span>Export JSON</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportScans([activeScanResult], 'pdf')}
+                  className="min-h-[44px] px-4 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E10000] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                >
+                  <FileDown className="w-4 h-4 text-[#FF554A]" />
+                  <span>Export PDF Summary</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setReportModalOpen(true)}
@@ -851,6 +970,16 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({
                   <span>Create report card</span>
                 </button>
               </div>
+              {scanExportStatus && (
+                <p
+                  role={scanExportStatus.ok ? 'status' : 'alert'}
+                  className={`text-right text-xs font-mono-handle ${
+                    scanExportStatus.ok ? 'text-emerald-300' : 'text-[#FF554A]'
+                  }`}
+                >
+                  {scanExportStatus.message}
+                </p>
+              )}
             </div>
           )}
 
@@ -928,6 +1057,22 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={() => handleExportScans([loadedSavedScan], 'json')}
+                className="min-h-[44px] px-4 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+              >
+                <FileJson className="w-4 h-4 text-[#FF554A]" />
+                <span>Export JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportScans([loadedSavedScan], 'pdf')}
+                className="min-h-[44px] px-4 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E10000] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+              >
+                <FileDown className="w-4 h-4 text-[#FF554A]" />
+                <span>Export PDF Summary</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setReportModalOpen(true)}
                 className="min-h-[44px] px-4 rounded-full bg-[#E10000] hover:bg-[#FF2A1F] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
               >
@@ -986,6 +1131,175 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({
         />
       )}
 
+      {/* Saved Token Audit Reports */}
+      <section aria-labelledby="saved-token-reports-heading" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-[#FF554A]" />
+            <h2
+              id="saved-token-reports-heading"
+              className="font-heading font-bold text-sm uppercase tracking-wider text-[#B3B3B3]"
+            >
+              Saved Token Audit Reports ({savedScans.length})
+              {cloudSynced && (
+                <span className="ml-2 text-xs font-mono-handle font-normal normal-case text-emerald-300">
+                  · Synced
+                </span>
+              )}
+            </h2>
+          </div>
+
+          {savedScans.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {savedScans.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => openCompareModal()}
+                  aria-label="Compare two saved token audit reports side by side"
+                  className="min-h-[44px] px-3.5 rounded-full bg-[#161616] border border-[#E06C47]/60 hover:border-[#E06C47] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-[#E06C47]" />
+                  <span>Compare Scans</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleExportScans(savedScans, 'json')}
+                aria-label="Export all saved token audit reports as formatted JSON"
+                className="min-h-[44px] px-3.5 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+              >
+                <FileJson className="w-3.5 h-3.5 text-[#FF554A]" />
+                <span>Export All JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportScans(savedScans, 'pdf')}
+                aria-label="Export all saved token audit reports as PDF summary"
+                className="min-h-[44px] px-3.5 rounded-full bg-[#E10000] hover:bg-[#FF2A1F] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                <span>Export All PDF</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {scanExportStatus && (
+          <p
+            role={scanExportStatus.ok ? 'status' : 'alert'}
+            className={`rounded-xl border px-3.5 py-2 text-xs font-mono-handle ${
+              scanExportStatus.ok
+                ? 'bg-[#050505] border-emerald-400/40 text-emerald-300'
+                : 'bg-[#050505] border-[#E10000] text-[#FF554A]'
+            }`}
+          >
+            {scanExportStatus.message}
+          </p>
+        )}
+
+        {savedScans.length === 0 ? (
+          <ClayCard className="p-4 text-sm text-[#B3B3B3]">
+            No token audit reports saved in this browser yet. Complete a 5-stage diagnostic scan above to save it automatically and export formatted JSON or PDF summaries.
+          </ClayCard>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {savedScans.slice(0, 12).map((scan) => (
+              <ClayCard
+                key={scan.id}
+                className="p-4 flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <VerdictBadge
+                      verdict={scan.verdict}
+                      score={scan.score}
+                      rulesVersion={scan.rulesVersion}
+                      compact
+                    />
+                    <span className="font-mono-handle text-xs text-[#B3B3B3] uppercase">
+                      {scan.chain}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPair(null);
+                      setLoadedSavedScan(scan);
+                      setInputText(scan.input);
+                    }}
+                    className="text-left w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                  >
+                    <p className="font-mono-handle text-sm font-semibold text-white truncate hover:text-[#FF554A] transition-colors">
+                      {scan.input}
+                    </p>
+                    <p className="font-mono-handle text-xs text-[#B3B3B3] mt-0.5">
+                      {new Date(scan.scannedAt).toLocaleString()} · {scan.stages.length} stages
+                    </p>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#2A2A2A]">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedPair(null);
+                        setLoadedSavedScan(scan);
+                        setInputText(scan.input);
+                      }}
+                      className="min-h-[44px] px-3 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-heading font-bold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                    >
+                      Open Report
+                    </button>
+                    {savedScans.length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => openCompareModal(scan.id)}
+                        aria-label={`Compare ${scan.input} side by side`}
+                        className="min-h-[44px] px-3 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E06C47] text-xs font-heading font-bold text-white inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5 text-[#E06C47]" />
+                        <span>Compare</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleExportScans([scan], 'json')}
+                      aria-label={`Export token audit report ${scan.input} as JSON`}
+                      className="min-h-[44px] px-3 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-mono-handle font-bold text-white inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                    >
+                      <FileJson className="w-3.5 h-3.5 text-[#FF554A]" />
+                      <span>JSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExportScans([scan], 'pdf')}
+                      aria-label={`Export token audit report ${scan.input} as PDF summary`}
+                      className="min-h-[44px] px-3 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E10000] text-xs font-mono-handle font-bold text-white inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                    >
+                      <FileDown className="w-3.5 h-3.5 text-[#FF554A]" />
+                      <span>PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveSavedScan(scan.id)}
+                      aria-label={`Delete saved report ${scan.input}`}
+                      className="min-h-[44px] min-w-[44px] rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E10000] text-[#B3B3B3] hover:text-[#FF554A] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </ClayCard>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Local Watchlist / Saved Vault */}
       <section aria-labelledby="watchlist-heading" className="space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -1024,44 +1338,117 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({
           </ClayCard>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {watchlist.map((item) => (
-              <ClayCard
-                key={item.key}
-                className="p-4 flex items-center justify-between gap-3"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInputText(item.address);
-                    handleSubmit(item.address);
-                  }}
-                  className="flex-1 text-left min-w-0 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A] rounded-lg"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="font-heading font-bold text-sm text-white truncate">
-                      {item.symbol}
-                    </span>
-                    <span className="font-mono-handle text-xs text-[#FF554A] uppercase">
-                      {item.chainId}
-                    </span>
+            {watchlist.map((item) => {
+              const hasPrev =
+                item.prevFlagsObserved !== null && item.prevFlagsObserved !== undefined;
+              const flagsDelta = hasPrev
+                ? item.flagsObserved - (item.prevFlagsObserved ?? 0)
+                : null;
+              const scoreDelta =
+                item.score !== null &&
+                item.score !== undefined &&
+                item.prevScore !== null &&
+                item.prevScore !== undefined
+                  ? item.score - item.prevScore
+                  : null;
+              const verdictChanged =
+                Boolean(item.prevVerdict && item.verdict && item.prevVerdict !== item.verdict);
+
+              return (
+                <ClayCard key={item.key} className="p-4 flex flex-col justify-between gap-3">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-heading font-bold text-sm text-white truncate">
+                          {item.symbol}
+                        </span>
+                        <span className="font-mono-handle text-xs text-[#FF554A] uppercase shrink-0">
+                          {item.chainId}
+                        </span>
+                      </div>
+                      {(item.rescanCount ?? 0) > 0 && (
+                        <span className="font-mono-handle text-xs text-[#B3B3B3] shrink-0">
+                          ×{item.rescanCount} re-scan{(item.rescanCount ?? 0) === 1 ? '' : 's'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="font-mono-handle text-xs text-[#B3B3B3] truncate">
+                      {item.address}
+                    </p>
+                    <p className="font-mono-handle text-xs text-[#D4D4D4]">
+                      Flags: {item.flagsObserved} · Coverage: {item.coverage}
+                      {typeof item.score === 'number' ? ` · ${item.score}/100` : ''}
+                    </p>
+
+                    {/* Scan Diff Indicator */}
+                    {hasPrev ? (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        {flagsDelta !== null && flagsDelta !== 0 && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full border text-xs font-mono-handle ${
+                              flagsDelta > 0
+                                ? 'bg-[#E10000]/15 border-[#E10000]/70 text-[#FF554A]'
+                                : 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                            }`}
+                          >
+                            Flags {flagsDelta > 0 ? `+${flagsDelta}` : flagsDelta}
+                          </span>
+                        )}
+                        {scoreDelta !== null && scoreDelta !== 0 && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full border text-xs font-mono-handle ${
+                              scoreDelta > 0
+                                ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                                : 'bg-[#E10000]/15 border-[#E10000]/70 text-[#FF554A]'
+                            }`}
+                          >
+                            Score {scoreDelta > 0 ? `+${scoreDelta}` : scoreDelta}
+                          </span>
+                        )}
+                        {verdictChanged && (
+                          <span className="px-2 py-0.5 rounded-full border border-amber-400/60 bg-amber-500/10 text-amber-300 text-xs font-mono-handle">
+                            {item.prevVerdict} → {item.verdict}
+                          </span>
+                        )}
+                        {!verdictChanged &&
+                          (flagsDelta === null || flagsDelta === 0) &&
+                          (scoreDelta === null || scoreDelta === 0) && (
+                            <span className="px-2 py-0.5 rounded-full border border-[#2A2A2A] bg-[#050505] text-[#B3B3B3] text-xs font-mono-handle">
+                              No change since last scan
+                            </span>
+                          )}
+                      </div>
+                    ) : (
+                      <span className="inline-block px-2 py-0.5 rounded-full border border-[#2A2A2A] bg-[#050505] text-[#A3A3A3] text-xs font-mono-handle">
+                        Baseline saved — re-scan for diff
+                      </span>
+                    )}
                   </div>
-                  <p className="font-mono-handle text-xs text-[#B3B3B3] truncate mt-0.5">
-                    {item.address}
-                  </p>
-                  <p className="font-mono-handle text-xs text-[#B3B3B3] mt-0.5">
-                    Flags: {item.flagsObserved} · Coverage: {item.coverage}
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveWatchlistItem(item.key)}
-                  aria-label={`Remove ${item.symbol} from watchlist`}
-                  className="min-h-[44px] min-w-[44px] rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E10000] text-[#B3B3B3] hover:text-[#FF554A] flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </ClayCard>
-            ))}
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#2A2A2A]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInputText(item.address);
+                        void handleSubmit(item.address);
+                      }}
+                      className="flex-1 min-h-[44px] px-3 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E10000] text-xs font-heading font-bold text-white inline-flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 text-[#FF554A]" />
+                      <span>Re-scan &amp; Diff</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveWatchlistItem(item.key)}
+                      aria-label={`Remove ${item.symbol} from watchlist`}
+                      className="min-h-[44px] min-w-[44px] rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E10000] text-[#B3B3B3] hover:text-[#FF554A] flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </ClayCard>
+              );
+            })}
           </div>
         )}
       </section>
@@ -1076,6 +1463,15 @@ export const DiagnosticLabPage: React.FC<DiagnosticLabPageProps> = ({
           onClose={() => setReportModalOpen(false)}
         />
       )}
+
+      {/* Side-by-Side Token Comparison Modal */}
+      <TokenCompareModal
+        open={compareOpen}
+        scans={savedScans}
+        initialLeftId={compareLeftId}
+        initialRightId={compareRightId}
+        onClose={() => setCompareOpen(false)}
+      />
 
       {/* Mandatory Result Screen Footer */}
       <VerdictFooter />

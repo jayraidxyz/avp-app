@@ -122,6 +122,372 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "TokenScan": {
+      "title": "TokenScan",
+      "description": "5-stage Diagnostic Lab token scan report synced for an authenticated researcher.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scanId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "input": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "chain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "scannedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "rulesVersion": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["SAFE_LOOKING", "TOXIC", "UNVERIFIED"]
+        },
+        "score": {
+          "type": "number"
+        },
+        "stages": {
+          "type": "array",
+          "description": "Bounded array of up to 5 stage result objects."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "scanId",
+        "input",
+        "chain",
+        "scannedAt",
+        "rulesVersion",
+        "verdict",
+        "score",
+        "stages",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchlistEntry": {
+      "title": "WatchlistEntry",
+      "description": "Token watchlist item with previous-to-latest scan diff tracking.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chainId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "pairAddress": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "symbol": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "savedAt": {
+          "type": "number"
+        },
+        "flagsObserved": {
+          "type": "number"
+        },
+        "coverage": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["SAFE_LOOKING", "TOXIC", "UNVERIFIED"]
+        },
+        "score": {
+          "type": "number"
+        },
+        "lastScannedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "prevFlagsObserved": {
+          "type": "number"
+        },
+        "prevCoverage": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "prevVerdict": {
+          "type": "string",
+          "enum": ["SAFE_LOOKING", "TOXIC", "UNVERIFIED"]
+        },
+        "prevScore": {
+          "type": "number"
+        },
+        "prevScannedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "rescanCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "itemKey",
+        "chainId",
+        "address",
+        "pairAddress",
+        "symbol",
+        "name",
+        "savedAt",
+        "flagsObserved",
+        "coverage",
+        "rescanCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TrackRecordEntry": {
+      "title": "TrackRecordEntry",
+      "description": "Synced researcher track record log entry with append-only outcome history.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scanId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "input": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "chain": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "verdictAtScan": {
+          "type": "string",
+          "enum": ["SAFE_LOOKING", "TOXIC", "UNVERIFIED"]
+        },
+        "scoreAtScan": {
+          "type": "number"
+        },
+        "scannedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "rulesVersion": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "outcomeLater": {
+          "type": "string",
+          "enum": ["none", "rugged", "held", "dumped", "unknown"]
+        },
+        "outcomeNotes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "outcomeUpdatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "outcomeHistory": {
+          "type": "array",
+          "description": "Bounded append-only outcome revisions (max 25)."
+        },
+        "chainIndex": {
+          "type": "number"
+        },
+        "prevHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "hash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "scanId",
+        "input",
+        "verdictAtScan",
+        "scannedAt",
+        "outcomeLater",
+        "outcomeNotes",
+        "outcomeUpdatedAt",
+        "outcomeHistory",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PromptPreset": {
+      "title": "PromptPreset",
+      "description": "Saved AVP100x Prompt Studio template owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "presetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "model": {
+          "type": "string",
+          "enum": ["gemini-4-hydrogen", "gemini-3.1-flash-lite"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "presetId",
+        "title",
+        "category",
+        "prompt",
+        "model",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PromptHistoryEntry": {
+      "title": "PromptHistoryEntry",
+      "description": "Immutable AVP100x Prompt Studio execution history entry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "response": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "model": {
+          "type": "string",
+          "enum": ["gemini-4-hydrogen", "gemini-3.1-flash-lite"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "entryId",
+        "prompt",
+        "response",
+        "model",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -136,6 +502,26 @@
     "/users/{userId}/audits/{auditId}": {
       "schema": { "$ref": "#/entities/ProtocolAudit" },
       "description": "User-authored 3-Step protocol toxicology audits."
+    },
+    "/users/{userId}/scans/{scanId}": {
+      "schema": { "$ref": "#/entities/TokenScan" },
+      "description": "User-synced 5-stage Diagnostic Lab token scans."
+    },
+    "/users/{userId}/watchlist/{itemKey}": {
+      "schema": { "$ref": "#/entities/WatchlistEntry" },
+      "description": "User-synced watchlist tokens with re-scan diff metadata."
+    },
+    "/users/{userId}/trackRecord/{scanId}": {
+      "schema": { "$ref": "#/entities/TrackRecordEntry" },
+      "description": "User-synced local track record working log entries."
+    },
+    "/users/{userId}/promptPresets/{presetId}": {
+      "schema": { "$ref": "#/entities/PromptPreset" },
+      "description": "Saved AVP100x Prompt Studio templates."
+    },
+    "/users/{userId}/promptHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/PromptHistoryEntry" },
+      "description": "Immutable AVP100x Prompt Studio run history entries."
     }
   }
 }

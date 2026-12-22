@@ -31,6 +31,14 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isValidTriVerdict(v) {
+      return v in ['SAFE_LOOKING', 'TOXIC', 'UNVERIFIED'];
+    }
+
+    function isValidPromptModel(m) {
+      return m in ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+    }
+
     // Validation Blueprints
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
@@ -73,6 +81,128 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTokenScan(data, userId, scanId) {
+      return data.keys().hasAll([
+          'userId', 'scanId', 'input', 'chain', 'scannedAt',
+          'rulesVersion', 'verdict', 'score', 'stages', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'scanId', 'input', 'chain', 'scannedAt',
+          'rulesVersion', 'verdict', 'score', 'stages', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.scanId is string && data.scanId == scanId && isValidId(data.scanId)
+        && data.input is string && data.input.size() >= 1 && data.input.size() <= 240
+        && data.chain is string && data.chain.size() >= 1 && data.chain.size() <= 40
+        && data.scannedAt is string && data.scannedAt.size() >= 1 && data.scannedAt.size() <= 64
+        && data.rulesVersion is string && data.rulesVersion.size() >= 1 && data.rulesVersion.size() <= 24
+        && isValidTriVerdict(data.verdict)
+        && (data.score == null || (data.score is number && data.score >= 0 && data.score <= 100))
+        && data.stages is list && data.stages.size() >= 1 && data.stages.size() <= 5
+        && data.stages[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchlistEntry(data, userId, itemKey) {
+      return data.keys().hasAll([
+          'userId', 'itemKey', 'chainId', 'address', 'pairAddress',
+          'symbol', 'name', 'savedAt', 'flagsObserved', 'coverage',
+          'rescanCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'itemKey', 'chainId', 'address', 'pairAddress',
+          'symbol', 'name', 'savedAt', 'flagsObserved', 'coverage',
+          'verdict', 'score', 'lastScannedAt',
+          'prevFlagsObserved', 'prevCoverage', 'prevVerdict', 'prevScore', 'prevScannedAt',
+          'rescanCount', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.itemKey is string && data.itemKey == itemKey && isValidId(data.itemKey)
+        && data.chainId is string && data.chainId.size() >= 1 && data.chainId.size() <= 40
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 128
+        && data.pairAddress is string && data.pairAddress.size() <= 128
+        && data.symbol is string && data.symbol.size() <= 32
+        && data.name is string && data.name.size() <= 100
+        && data.savedAt is number && data.savedAt >= 0
+        && data.flagsObserved is number && data.flagsObserved >= 0 && data.flagsObserved <= 500
+        && data.coverage is string && data.coverage.size() <= 16
+        && (!('verdict' in data) || data.verdict == null || isValidTriVerdict(data.verdict))
+        && (!('score' in data) || data.score == null || (data.score is number && data.score >= 0 && data.score <= 100))
+        && (!('lastScannedAt' in data) || data.lastScannedAt == null || (data.lastScannedAt is string && data.lastScannedAt.size() <= 64))
+        && (!('prevFlagsObserved' in data) || data.prevFlagsObserved == null || (data.prevFlagsObserved is number && data.prevFlagsObserved >= 0 && data.prevFlagsObserved <= 500))
+        && (!('prevCoverage' in data) || data.prevCoverage == null || (data.prevCoverage is string && data.prevCoverage.size() <= 16))
+        && (!('prevVerdict' in data) || data.prevVerdict == null || isValidTriVerdict(data.prevVerdict))
+        && (!('prevScore' in data) || data.prevScore == null || (data.prevScore is number && data.prevScore >= 0 && data.prevScore <= 100))
+        && (!('prevScannedAt' in data) || data.prevScannedAt == null || (data.prevScannedAt is string && data.prevScannedAt.size() <= 64))
+        && data.rescanCount is number && data.rescanCount >= 0 && data.rescanCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrackRecordEntry(data, userId, scanId) {
+      return data.keys().hasAll([
+          'userId', 'scanId', 'input', 'verdictAtScan', 'scannedAt',
+          'outcomeLater', 'outcomeNotes', 'outcomeUpdatedAt', 'outcomeHistory',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'scanId', 'input', 'chain', 'verdictAtScan', 'scoreAtScan',
+          'scannedAt', 'rulesVersion', 'outcomeLater', 'outcomeNotes', 'outcomeUpdatedAt',
+          'outcomeHistory', 'chainIndex', 'prevHash', 'hash', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.scanId is string && data.scanId == scanId && isValidId(data.scanId)
+        && data.input is string && data.input.size() >= 1 && data.input.size() <= 240
+        && (!('chain' in data) || (data.chain is string && data.chain.size() <= 40))
+        && isValidTriVerdict(data.verdictAtScan)
+        && (!('scoreAtScan' in data) || data.scoreAtScan == null || (data.scoreAtScan is number && data.scoreAtScan >= 0 && data.scoreAtScan <= 100))
+        && data.scannedAt is string && data.scannedAt.size() >= 1 && data.scannedAt.size() <= 64
+        && (!('rulesVersion' in data) || (data.rulesVersion is string && data.rulesVersion.size() <= 24))
+        && data.outcomeLater in ['none', 'rugged', 'held', 'dumped', 'unknown']
+        && data.outcomeNotes is string && data.outcomeNotes.size() <= 500
+        && data.outcomeUpdatedAt is string && data.outcomeUpdatedAt.size() >= 1 && data.outcomeUpdatedAt.size() <= 64
+        && data.outcomeHistory is list && data.outcomeHistory.size() <= 25
+        && (data.outcomeHistory.size() == 0 || data.outcomeHistory[0] is map)
+        && (!('chainIndex' in data) || (data.chainIndex is number && data.chainIndex >= 0 && data.chainIndex <= 1000000))
+        && (!('prevHash' in data) || (data.prevHash is string && data.prevHash.size() <= 128))
+        && (!('hash' in data) || (data.hash is string && data.hash.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPromptPreset(data, userId, presetId) {
+      return data.keys().hasAll([
+          'userId', 'presetId', 'title', 'category', 'prompt', 'model', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'presetId', 'title', 'category', 'prompt', 'model', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.presetId is string && data.presetId == presetId && isValidId(data.presetId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 4000
+        && isValidPromptModel(data.model)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPromptHistoryEntry(data, userId, entryId) {
+      return data.keys().hasAll([
+          'userId', 'entryId', 'prompt', 'response', 'model', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'entryId', 'prompt', 'response', 'model', 'createdAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.entryId is string && data.entryId == entryId && isValidId(data.entryId)
+        && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 4000
+        && data.response is string && data.response.size() <= 12000
+        && isValidPromptModel(data.model)
+        && data.createdAt is timestamp;
+    }
+
     // Private User Profiles (PII isolated to owner)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -108,7 +238,7 @@ service cloud.firestore {
         allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(docId) && isOwner(userId);
       }
 
-      // 3-Step Protocol Audits (Master Gate + Action-Based Updates)
+      // 3-Step Protocol Audits
       match /audits/{auditId} {
         allow get: if isValidId(userId) && isValidId(auditId) && isOwner(userId);
         allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
@@ -133,6 +263,140 @@ service cloud.firestore {
           ])
           && exists(/databases/$(database)/documents/users/$(userId));
         allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(auditId) && isOwner(userId);
+      }
+
+      // 5-Stage Diagnostic Lab Token Scans
+      match /scans/{scanId} {
+        allow get: if isValidId(userId) && isValidId(scanId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(scanId)
+          && isOwner(userId)
+          && isValidTokenScan(incoming(), userId, scanId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(scanId)
+          && isOwner(userId)
+          && isValidTokenScan(incoming(), userId, scanId)
+          && incoming().userId == existing().userId
+          && incoming().scanId == existing().scanId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'input', 'chain', 'scannedAt', 'rulesVersion', 'verdict', 'score', 'stages', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(scanId) && isOwner(userId);
+      }
+
+      // Watchlist with Scan Diff Tracking
+      match /watchlist/{itemKey} {
+        allow get: if isValidId(userId) && isValidId(itemKey) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(itemKey)
+          && isOwner(userId)
+          && isValidWatchlistEntry(incoming(), userId, itemKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(itemKey)
+          && isOwner(userId)
+          && isValidWatchlistEntry(incoming(), userId, itemKey)
+          && incoming().userId == existing().userId
+          && incoming().itemKey == existing().itemKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'pairAddress', 'symbol', 'name', 'savedAt', 'flagsObserved', 'coverage',
+            'verdict', 'score', 'lastScannedAt',
+            'prevFlagsObserved', 'prevCoverage', 'prevVerdict', 'prevScore', 'prevScannedAt',
+            'rescanCount', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(itemKey) && isOwner(userId);
+      }
+
+      // Track Record Working Log (append-only outcome history)
+      match /trackRecord/{scanId} {
+        allow get: if isValidId(userId) && isValidId(scanId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(scanId)
+          && isOwner(userId)
+          && isValidTrackRecordEntry(incoming(), userId, scanId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(scanId)
+          && isOwner(userId)
+          && isValidTrackRecordEntry(incoming(), userId, scanId)
+          && incoming().userId == existing().userId
+          && incoming().scanId == existing().scanId
+          && incoming().createdAt == existing().createdAt
+          && incoming().scannedAt == existing().scannedAt
+          && incoming().verdictAtScan == existing().verdictAtScan
+          && incoming().outcomeHistory.size() >= existing().outcomeHistory.size()
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'outcomeLater', 'outcomeNotes', 'outcomeUpdatedAt', 'outcomeHistory',
+            'chainIndex', 'prevHash', 'hash', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(scanId) && isOwner(userId);
+      }
+
+      // AVP100x Prompt Studio Presets
+      match /promptPresets/{presetId} {
+        allow get: if isValidId(userId) && isValidId(presetId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isOwner(userId)
+          && isValidPromptPreset(incoming(), userId, presetId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isOwner(userId)
+          && isValidPromptPreset(incoming(), userId, presetId)
+          && incoming().userId == existing().userId
+          && incoming().presetId == existing().presetId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'prompt', 'model', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(presetId) && isOwner(userId);
+      }
+
+      // AVP100x Prompt Studio Execution History (immutable run logs)
+      match /promptHistory/{entryId} {
+        allow get: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isOwner(userId)
+          && isValidPromptHistoryEntry(incoming(), userId, entryId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(entryId) && isOwner(userId);
       }
     }
   }

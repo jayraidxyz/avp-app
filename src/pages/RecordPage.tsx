@@ -6,9 +6,11 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Cloud,
   Copy,
   Download,
   Eye,
+  FileDown,
   FileJson,
   FileText,
   History,
@@ -21,6 +23,7 @@ import {
   ShieldCheck,
   Unlock,
 } from 'lucide-react';
+import { useCloudVault } from '../context/CloudVaultContext';
 import type {
   ScanVerdict,
   TrackOutcome,
@@ -50,6 +53,10 @@ import {
   exportTrackRecordCsv,
   exportTrackRecordMarkdown,
 } from '../utils/recordExport';
+import {
+  exportTrackRecordAsJson,
+  exportTrackRecordAsPdf,
+} from '../utils/auditExport';
 import { ClayCard } from '../components/ui/ClayCard';
 import { CrownIcon } from '../components/ui/CrownIcon';
 import { VerdictBadge } from '../components/ui/VerdictBadge';
@@ -110,6 +117,13 @@ export const RecordPage: React.FC<RecordPageProps> = ({
   onSetPublicView,
 }) => {
   const publishedSnapshot = useMemo(() => getPublishedSnapshot(), []);
+  const {
+    cloudSynced,
+    trackRecord: cloudTrackRecord,
+    syncTrackRecordEntry,
+    reloadLocalTrackRecord,
+    refreshCloudVault,
+  } = useCloudVault();
   const initialLocalRead = useMemo(() => trackRecordStore.tryList(), []);
 
   const [localEntries, setLocalEntries] = useState<TrackRecordEntry[]>(
@@ -118,6 +132,10 @@ export const RecordPage: React.FC<RecordPageProps> = ({
   const [recordError, setRecordError] = useState<string | null>(
     initialLocalRead.error,
   );
+
+  useEffect(() => {
+    setLocalEntries(cloudTrackRecord);
+  }, [cloudTrackRecord]);
 
   const [ownerUnlocked, setOwnerUnlocked] = useState<boolean>(() =>
     !isPublicView && isOwnerModeUnlocked(),
@@ -201,6 +219,10 @@ export const RecordPage: React.FC<RecordPageProps> = ({
     const res = trackRecordStore.tryList();
     setLocalEntries(res.items);
     setRecordError(res.error);
+    reloadLocalTrackRecord();
+    if (cloudSynced) {
+      refreshCloudVault();
+    }
     window.setTimeout(() => setIsRefreshing(false), 180);
   };
 
@@ -343,6 +365,10 @@ export const RecordPage: React.FC<RecordPageProps> = ({
     setLocalEntries(res.entries);
     setEditingScanId(null);
     setDraftNotes('');
+    const updatedEntry = res.entries.find((item) => item.scanId === scanId);
+    if (updatedEntry) {
+      void syncTrackRecordEntry(updatedEntry, true);
+    }
   };
 
   const handleSignLocalChain = async () => {
@@ -350,7 +376,17 @@ export const RecordPage: React.FC<RecordPageProps> = ({
     setLocalEntries(signed.entries);
     setComputedLocalHeadHash(signed.headHash);
     setVerifyResult(null);
-    setExportNotice('Local chain SHA-256 links updated.');
+    reloadLocalTrackRecord();
+    if (cloudSynced) {
+      await Promise.allSettled(
+        signed.entries.slice(0, 25).map((entry) => syncTrackRecordEntry(entry, true)),
+      );
+    }
+    setExportNotice(
+      cloudSynced
+        ? 'Local chain SHA-256 links updated and synced to cloud vault.'
+        : 'Local chain SHA-256 links updated.',
+    );
   };
 
   const handleVerifyIntegrity = async () => {
@@ -589,6 +625,60 @@ export const RecordPage: React.FC<RecordPageProps> = ({
             <Download className="w-3.5 h-3.5" />
             <span>CSV</span>
           </button>
+
+          <button
+            type="button"
+            disabled={filteredEntries.length === 0}
+            onClick={() => {
+              const res = exportTrackRecordAsJson(filteredEntries, {
+                sourceLabel:
+                  effectiveLayer === 'published'
+                    ? 'Published Snapshot (published-record.json)'
+                    : 'Local Working Log (localStorage)',
+                chainHeadHash: activeChainHeadHash,
+                rulesVersion:
+                  effectiveLayer === 'published'
+                    ? publishedSnapshot.rulesVersion
+                    : RULES_VERSION,
+              });
+              setExportNotice(
+                res.ok
+                  ? `Exported ${res.filename}`
+                  : res.error || 'JSON export failed.',
+              );
+            }}
+            className="min-h-[44px] px-3.5 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-white text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+          >
+            <FileJson className="w-3.5 h-3.5 text-[#FF554A]" />
+            <span>JSON</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={filteredEntries.length === 0}
+            onClick={() => {
+              const res = exportTrackRecordAsPdf(filteredEntries, {
+                sourceLabel:
+                  effectiveLayer === 'published'
+                    ? 'Published Snapshot (published-record.json)'
+                    : 'Local Working Log (localStorage)',
+                chainHeadHash: activeChainHeadHash,
+                rulesVersion:
+                  effectiveLayer === 'published'
+                    ? publishedSnapshot.rulesVersion
+                    : RULES_VERSION,
+              });
+              setExportNotice(
+                res.ok
+                  ? `Exported ${res.filename}`
+                  : res.error || 'PDF export failed.',
+              );
+            }}
+            className="min-h-[44px] px-3.5 rounded-full bg-[#161616] border border-[#2A2A2A] hover:border-[#E10000] text-xs font-heading font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF554A]"
+          >
+            <FileDown className="w-3.5 h-3.5 text-[#FF554A]" />
+            <span>PDF</span>
+          </button>
         </div>
       </div>
 
@@ -772,10 +862,22 @@ export const RecordPage: React.FC<RecordPageProps> = ({
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
             <span>
-              Local browser record (private to this browser). Public visitors cannot see these edits until you export{' '}
-              <code className="font-mono-handle text-white">published-record.json</code> and republish.
+              {cloudSynced
+                ? 'Synced working log (account vault + local browser). Public visitors still read published-record.json until you export and republish.'
+                : 'Local browser record (private to this browser). Public visitors cannot see these edits until you export '}
+              {!cloudSynced && (
+                <>
+                  <code className="font-mono-handle text-white">published-record.json</code> and republish.
+                </>
+              )}
             </span>
           </div>
+          {cloudSynced && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-mono-handle text-emerald-300 shrink-0">
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Cloud Synced</span>
+            </span>
+          )}
         </div>
       )}
 

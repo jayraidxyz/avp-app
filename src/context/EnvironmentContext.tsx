@@ -140,8 +140,7 @@ export function parseLocationRoute(): ParsedRoute {
 
   if (tabParam === 'crossover' || pathname === '/crossover') {
     return {
-      environment: 'lab',
-      labTab: 'crossover',
+      environment: 'landing',
       isPublicRecordView: false,
       scanId: null,
       scanInput: null,
@@ -291,7 +290,7 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
         } else if (nextLabTab === 'methodology') {
           targetUrl = '/methodology';
         } else if (nextLabTab === 'crossover') {
-          targetUrl = '/?tab=crossover';
+          targetUrl = '/';
         } else if (scanInputValue) {
           targetUrl = `/lab?input=${encodeURIComponent(scanInputValue)}`;
         } else {
