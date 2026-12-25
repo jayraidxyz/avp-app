@@ -2,6 +2,7 @@ import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   DEFAULT_BRAND_PROFILES,
+  normalizeBrandHandle,
   type BrandProfileId,
   type BrandVoiceProfile,
   type DailyXPostBatch,
@@ -19,7 +20,7 @@ export async function loadBrandProfile(profileId: BrandProfileId): Promise<Brand
     return {
       id: profileId,
       displayName: String(d.displayName || fallback.displayName),
-      handle: String(d.handle || fallback.handle),
+      handle: normalizeBrandHandle(profileId, typeof d.handle === 'string' ? d.handle : null),
       tagline: String(d.tagline || fallback.tagline),
       voiceNotes: String(d.voiceNotes || fallback.voiceNotes),
       signatureTopics: fallback.signatureTopics,
@@ -40,7 +41,7 @@ export async function saveBrandProfile(profile: BrandVoiceProfile): Promise<void
     await setDoc(doc(db, 'adminProfiles', profile.id), {
       profileId: profile.id,
       displayName: profile.displayName.trim().slice(0, 60) || DEFAULT_BRAND_PROFILES[profile.id].displayName,
-      handle: profile.handle.trim().slice(0, 40) || DEFAULT_BRAND_PROFILES[profile.id].handle,
+      handle: normalizeBrandHandle(profile.id, profile.handle),
       tagline: profile.tagline.trim().slice(0, 120),
       voiceNotes: profile.voiceNotes.trim().slice(0, 400),
       accentHex: profile.accentHex.slice(0, 16),

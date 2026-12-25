@@ -29,6 +29,7 @@ import {
   saveDailyPostBatch,
 } from '../../lib/adminPostsStore';
 import { downloadPostCardPng, renderPostCardDataUrl } from '../../lib/renderPostPng';
+import { BenchmarkPage } from '../BenchmarkPage';
 
 interface AdminPostStudioPageProps {
   user: User | null;
@@ -52,6 +53,7 @@ export const AdminPostStudioPage: React.FC<AdminPostStudioPageProps> = ({
     user!.emailVerified &&
     user!.email!.toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
+  const [adminSection, setAdminSection] = useState<'posts' | 'benchmark'>('posts');
   const [activeProfileId, setActiveProfileId] = useState<BrandProfileId>('toxicology');
   const [dateKey, setDateKey] = useState<string>(() => getTodayUtcKey());
   const [profiles, setProfiles] = useState<Record<BrandProfileId, BrandVoiceProfile>>(
@@ -276,7 +278,47 @@ export const AdminPostStudioPage: React.FC<AdminPostStudioPageProps> = ({
     : 'bg-[#E06C47] text-[#09090B] hover:bg-[#EA815F]';
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-6">
+      {/* Admin Section Switch: Daily X Posts | Benchmark */}
+      <div
+        role="tablist"
+        aria-label="Admin sections"
+        className="flex flex-wrap items-center gap-2 border-b border-[#1E1E24] pb-3"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminSection === 'posts'}
+          onClick={() => setAdminSection('posts')}
+          className={`min-h-[44px] rounded-lg px-4 text-sm font-semibold transition-colors ${
+            adminSection === 'posts'
+              ? 'bg-[#E62B2B] text-white'
+              : 'border border-[#272730] bg-[#0D0D10] text-zinc-300 hover:border-zinc-500 hover:text-white'
+          }`}
+        >
+          Daily X Posts
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminSection === 'benchmark'}
+          onClick={() => setAdminSection('benchmark')}
+          className={`min-h-[44px] rounded-lg px-4 text-sm font-semibold transition-colors ${
+            adminSection === 'benchmark'
+              ? 'bg-[#E62B2B] text-white'
+              : 'border border-[#272730] bg-[#0D0D10] text-zinc-300 hover:border-zinc-500 hover:text-white'
+          }`}
+        >
+          Benchmark
+        </button>
+      </div>
+
+      {adminSection === 'benchmark' ? (
+        <div className="overflow-x-hidden">
+          <BenchmarkPage />
+        </div>
+      ) : (
+      <>
       {/* Studio Header */}
       <header className="flex flex-col gap-4 border-b border-[#1E1E24] pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -633,6 +675,8 @@ export const AdminPostStudioPage: React.FC<AdminPostStudioPageProps> = ({
           })}
         </div>
       ) : null}
+      </>
+      )}
     </div>
   );
 };

@@ -34,7 +34,7 @@ interface PersistedSession {
 
 const DEFAULT_SESSION: PersistedSession = {
   viewingMode: 'here',
-  avpSection: 'overview',
+  avpSection: 'workflows',
   labTab: 'lab',
   promptDraft:
     'Audit this Solana deployment workflow: check authority locks, pool ratios, and generate a deterministic Incentives / Load / Usage checklist.',
@@ -50,7 +50,8 @@ function readSession(): PersistedSession {
     const parsed = JSON.parse(raw) as Partial<PersistedSession>;
     return {
       viewingMode: parsed.viewingMode === 'there' ? 'there' : 'here',
-      avpSection: parsed.avpSection ?? 'overview',
+      avpSection:
+        parsed.avpSection && parsed.avpSection !== 'overview' ? parsed.avpSection : 'workflows',
       labTab: parsed.labTab ?? 'lab',
       promptDraft:
         typeof parsed.promptDraft === 'string' && parsed.promptDraft.length > 0
@@ -281,20 +282,20 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
       modeOverride?: ViewingMode,
     ) => {
       if (typeof window === 'undefined') return;
-      let targetUrl = '/crossover';
+      let targetUrl = '/';
       if (nextEnv === 'avp') {
         targetUrl = '/avp100x';
       } else if (nextEnv === 'lab') {
         if (nextLabTab === 'record') {
-          targetUrl = publicView ? '/record?public=1' : '/record';
+          targetUrl = '/archive';
         } else if (nextLabTab === 'methodology') {
-          targetUrl = '/methodology';
+          targetUrl = '/method';
         } else if (nextLabTab === 'crossover') {
-          targetUrl = '/crossover';
+          targetUrl = '/';
         } else if (scanInputValue) {
-          targetUrl = `/lab?input=${encodeURIComponent(scanInputValue)}`;
+          targetUrl = `/?input=${encodeURIComponent(scanInputValue)}`;
         } else {
-          targetUrl = '/lab';
+          targetUrl = '/archive';
         }
       }
       if (modeOverride === 'there' && !targetUrl.includes('?')) {

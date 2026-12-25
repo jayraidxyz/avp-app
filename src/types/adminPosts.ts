@@ -38,11 +38,21 @@ export interface DailyXPostBatch {
 
 export const ADMIN_EMAIL = 'sulaimanabduljalal@gmail.com';
 
+export function normalizeBrandHandle(profileId: BrandProfileId, raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (profileId === 'toxicology') {
+    if (!trimmed || /^@?toxicologylab$/i.test(trimmed)) return '@toxicologyavp';
+    return trimmed.slice(0, 40);
+  }
+  if (!trimmed || /^@?avp100x$/i.test(trimmed)) return '@Avp100x';
+  return trimmed.slice(0, 40);
+}
+
 export const DEFAULT_BRAND_PROFILES: Record<BrandProfileId, BrandVoiceProfile> = {
   toxicology: {
     id: 'toxicology',
     displayName: 'Toxicology Archive',
-    handle: '@ToxicologyLab',
+    handle: '@toxicologyavp',
     tagline: 'Paste it before you trust it.',
     voiceNotes:
       'Sharp, calm, evidence-first researcher voice. Zero hype, zero financial advice, short punchy lines. Point directly to what code and on-chain checks actually verify versus what is only claimed.',
@@ -60,7 +70,7 @@ export const DEFAULT_BRAND_PROFILES: Record<BrandProfileId, BrandVoiceProfile> =
   avp100x: {
     id: 'avp100x',
     displayName: 'Avp100x',
-    handle: '@avp100x',
+    handle: '@Avp100x',
     tagline: 'Practical AI workflows & transparent research tools.',
     voiceNotes:
       'Direct builder-researcher voice. Speaks like a founder sharing one concrete workflow or tool detail shipped inside Avp100x today. Crisp, grounded, zero buzzword fluff.',

@@ -1,6 +1,7 @@
 import express, { Router } from 'express';
 import type { AutopsyReport } from '../../src/types/autopsy';
 import { IpRateLimiter } from '../rateLimit';
+import { verifyAdminRequest } from './adminAuth';
 import { detectAutopsyInput } from './inputDetect';
 import {
   appendRevision,
@@ -359,11 +360,18 @@ export function createAutopsyRouter(): Router {
     return res.json({ report });
   });
 
-  // Append a dated correction (never silently edits the original report)
-  router.post('/reports/:id/corrections', correctionRateLimiter.middleware(), (req, res) => {
+  // Append a dated correction (admin-only on server; never silently edits the original report)
+  router.post('/reports/:id/corrections', correctionRateLimiter.middleware(), async (req, res) => {
+    const authCheck = await verifyAdminRequest(req);
+    if (!authCheck.ok) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+
     const reportId = String(req.params.id || '');
     const note = String(req.body?.note || '').trim();
-    const authorLabel = String(req.body?.authorLabel || 'Researcher Note').trim().slice(0, 60);
+    const authorLabel = String(req.body?.authorLabel || authCheck.email || 'Admin Note')
+      .trim()
+      .slice(0, 60);
 
     if (note.length < 5 || note.length > 600) {
       return res.status(400).json({ error: 'Correction note must be between 5 and 600 characters.' });
@@ -372,7 +380,7 @@ export function createAutopsyRouter(): Router {
     const revision = appendRevision(reportId, {
       type: 'correction',
       note,
-      authorLabel: authorLabel || 'Researcher Note',
+      authorLabel: authorLabel || 'Admin Note',
     });
     if (!revision) {
       return res.status(404).json({ error: 'Report not found.' });
