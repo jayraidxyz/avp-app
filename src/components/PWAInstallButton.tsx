@@ -36,7 +36,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         onClick={() => void install()}
         aria-label="Install Crossover app"
         className={`${
-          compact ? 'min-h-[36px] px-2.5 text-xs' : 'min-h-[40px] px-3 text-xs'
+          compact ? 'min-h-[44px] px-3 text-xs' : 'min-h-[44px] px-3.5 text-xs'
         } rounded-full border inline-flex items-center gap-1.5 font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47] ${baseClass}`}
       >
         <Download className="w-3.5 h-3.5 text-[#E06C47] shrink-0" />
@@ -53,7 +53,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           onClick={() => setShowIOSGuide(true)}
           aria-label="Install Crossover on iOS"
           className={`${
-            compact ? 'min-h-[36px] px-2.5 text-xs' : 'min-h-[40px] px-3 text-xs'
+            compact ? 'min-h-[44px] px-3 text-xs' : 'min-h-[44px] px-3.5 text-xs'
           } rounded-full border inline-flex items-center gap-1.5 font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47] ${baseClass}`}
         >
           <Download className="w-3.5 h-3.5 text-[#E06C47] shrink-0" />
@@ -80,7 +80,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
                   aria-label="Close install instructions"
-                  className="min-h-[36px] min-w-[36px] rounded-full border border-white/15 flex items-center justify-center text-[#B3B3B3] hover:text-white"
+                  className="min-h-[44px] min-w-[44px] rounded-full border border-white/15 flex items-center justify-center text-[#B3B3B3] hover:text-white"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -103,7 +103,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="w-full min-h-[42px] rounded-full bg-[#E06C47] hover:bg-[#ea7d5a] text-sm font-jakarta font-semibold text-[#0A0A0B]"
+                className="w-full min-h-[44px] rounded-full bg-[#E06C47] hover:bg-[#ea7d5a] text-sm font-jakarta font-semibold text-[#0A0A0B]"
               >
                 Got it
               </button>

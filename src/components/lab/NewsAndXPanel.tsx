@@ -325,6 +325,30 @@ export const NewsAndXPanel: React.FC<NewsAndXPanelProps> = ({
                   </a>
                 )}
               </div>
+              {s3.bubblemaps && (
+                <div className="flex items-center justify-between gap-3 py-1.5 border-b border-[#2A2A2A]/60 last:border-b-0 text-xs">
+                  <span className="text-[#A3A3A3]">Bubblemaps Clustering</span>
+                  <a
+                    href={s3.bubblemaps.mapUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`font-mono-handle font-medium text-right underline underline-offset-2 inline-flex items-center gap-1 ${
+                      s3.bubblemaps.checked
+                        ? (s3.bubblemaps.topClusterPct ?? 0) >= 15
+                          ? 'text-[#FF554A]'
+                          : 'text-emerald-300'
+                        : 'text-amber-300'
+                    }`}
+                  >
+                    <span>
+                      {s3.bubblemaps.checked
+                        ? `${s3.bubblemaps.bundledClustersCount ?? 0} cluster(s) · Max ${s3.bubblemaps.topClusterPct ?? 0}%`
+                        : 'Could not check'}
+                    </span>
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                  </a>
+                </div>
+              )}
             </div>
 
             {s3.liquidityOhlc && s3.liquidityOhlc.candles.length > 0 && (

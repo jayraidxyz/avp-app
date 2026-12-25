@@ -113,7 +113,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter archive by protocol, checklist, or keyword..."
             aria-label="Search research archive"
-            className="w-full min-h-[48px] rounded-full bg-[#0E0E0E] border-[1.5px] border-[#2A2A2A] pl-11 pr-4 text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A] focus:border-[#E10000]"
+            className="w-full min-h-[48px] rounded-full bg-[#0E0E0E] border-[1.5px] border-[#2A2A2A] pl-11 pr-4 text-base sm:text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A] focus:border-[#E10000]"
           />
         </div>
 

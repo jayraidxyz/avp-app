@@ -1,138 +1,184 @@
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
-import {
-  DEFAULT_BRAND_PROFILES,
-  normalizeBrandHandle,
-  type BrandProfileId,
-  type BrandVoiceProfile,
-  type DailyXPostBatch,
+import type {
+  AdminDailyPost,
+  AdminDailyPostBundle,
+  AdminPostProfile,
+  AdminPostVoice,
 } from '../types/adminPosts';
 
-export async function loadBrandProfile(profileId: BrandProfileId): Promise<BrandVoiceProfile> {
-  const path = `adminProfiles/${profileId}`;
+const STORAGE_KEY = 'toxicology_admin_daily_x_posts_v1';
+
+export const DEFAULT_VOICES: AdminPostVoice[] = [
+  'Clinical Investigator',
+  'Sharp Builder',
+  'Signal Brief',
+];
+
+export function getTodayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function normalizeHandles(text: string): string {
+  return text
+    .replace(/@ToxicologyLab/gi, '@toxicologyavp')
+    .replace(/@avp100x/g, '@Avp100x');
+}
+
+export function getProfileHandle(profile: AdminPostProfile): '@toxicologyavp' | '@Avp100x' {
+  return profile === 'avp' ? '@Avp100x' : '@toxicologyavp';
+}
+
+export function buildDefaultBundle(
+  date: string,
+  profile: AdminPostProfile,
+  voice: AdminPostVoice = 'Clinical Investigator',
+): AdminDailyPostBundle {
+  const handle = getProfileHandle(profile);
+
+  const posts: AdminDailyPost[] =
+    profile === 'toxicology'
+      ? [
+          {
+            id: `${date}-tox-0`,
+            slotIndex: 0,
+            slotTime: '09:00 UTC',
+            focusTopic: 'Contract Forensics',
+            copy: `Paste before you trust (${date}). Before touching any Solana launch, verify 3 hard rails:\n1) Mint authority revoked\n2) Freeze authority null\n3) LP lock verified on-chain\n\nUnverified = Could Not Check. Never guess.\n\n@toxicologyavp`,
+            cardHeadline: 'Mint + Freeze Authority Check First',
+            cardMetricLabel: 'FORENSIC RULE',
+            cardMetricValue: '3 CHECKS',
+            cardTakeaway: 'Missing authority proofs stay marked Could Not Check.',
+            posted: false,
+            postedAt: null,
+          },
+          {
+            id: `${date}-tox-1`,
+            slotIndex: 1,
+            slotTime: '14:30 UTC',
+            focusTopic: 'Toxic Supply & Bundling',
+            copy: `High 24h volume with thin pool liquidity hides exit traps fast. Inspect Top-10 holder share and linked Bubblemaps clusters before reading any chart hype.\n\nReal telemetry over marketing narratives.\n\n@toxicologyavp`,
+            cardHeadline: 'Spot Bundled Supply Before Exit Liquidity',
+            cardMetricLabel: 'CLUSTER GATE',
+            cardMetricValue: 'TOP 10 %',
+            cardTakeaway: 'Pair DexScreener depth with cluster & RugCheck telemetry.',
+            posted: false,
+            postedAt: null,
+          },
+          {
+            id: `${date}-tox-2`,
+            slotIndex: 2,
+            slotTime: '20:00 UTC',
+            focusTopic: 'Could Not Check Discipline',
+            copy: `Most scanners guess when an RPC times out. @toxicologyavp marks missing Bubblemaps, holder counts, or social proofs as "Could Not Check".\n\nAbstention beats false confidence every single cycle.`,
+            cardHeadline: 'Abstention Beats False Confidence',
+            cardMetricLabel: 'HONEST POLICY',
+            cardMetricValue: 'UNVERIFIED',
+            cardTakeaway: 'Zero fabricated scores when upstream APIs abstain.',
+            posted: false,
+            postedAt: null,
+          },
+        ]
+      : [
+          {
+            id: `${date}-avp-0`,
+            slotIndex: 0,
+            slotTime: '09:00 UTC',
+            focusTopic: 'AI Agents & Evidence',
+            copy: `Rule #1 for Web3 AI agents (${date}): never let an LLM invent contract safety scores.\n\nRun deterministic RugCheck + GoPlus checks first, then feed measured facts to the narrative engine.\n\n@Avp100x`,
+            cardHeadline: 'Deterministic Checks Before AI Synthesis',
+            cardMetricLabel: 'AGENT GUARDRAIL',
+            cardMetricValue: 'FACTS FIRST',
+            cardTakeaway: 'LLMs summarize verified telemetry — they never invent verdicts.',
+            posted: false,
+            postedAt: null,
+          },
+          {
+            id: `${date}-avp-1`,
+            slotIndex: 1,
+            slotTime: '14:30 UTC',
+            focusTopic: 'Builder Tooling & Guardrails',
+            copy: `Shipping an AI copilot without API key boundaries and rate-limited server proxies breaks in production on day one.\n\nKeep secrets in process.env, validate every input, and expose honest degraded states.\n\n@Avp100x`,
+            cardHeadline: 'Production Builder Spec Discipline',
+            cardMetricLabel: 'ARCHITECTURE',
+            cardMetricValue: 'PROXY SAFE',
+            cardTakeaway: 'Server-side AI routes + circuit breakers prevent cascade failures.',
+            posted: false,
+            postedAt: null,
+          },
+          {
+            id: `${date}-avp-2`,
+            slotIndex: 2,
+            slotTime: '20:00 UTC',
+            focusTopic: 'Could Not Check Workflow',
+            copy: `When an AI agent hits missing on-chain telemetry, hallucinating a green check kills user trust.\n\nPair @Avp100x builder workflows with explicit "Could Not Check" states across every pipeline.\n\nBuild for truth, not demos.`,
+            cardHeadline: 'Design AI Workflows To Abstain Cleanly',
+            cardMetricLabel: 'SIGNAL QUALITY',
+            cardMetricValue: 'ZERO SLOP',
+            cardTakeaway: 'Explicit telemetry gaps outperform generic filler output.',
+            posted: false,
+            postedAt: null,
+          },
+        ];
+
+  return {
+    key: `${date}:${profile}`,
+    date,
+    profile,
+    handle,
+    voice,
+    posts,
+    updatedAt: new Date().toISOString(),
+    source: 'template',
+  };
+}
+
+function readAllStored(): Record<string, AdminDailyPostBundle> {
+  if (typeof window === 'undefined') return {};
   try {
-    const snap = await getDoc(doc(db, 'adminProfiles', profileId));
-    if (!snap.exists()) {
-      return DEFAULT_BRAND_PROFILES[profileId];
-    }
-    const d = snap.data();
-    const fallback = DEFAULT_BRAND_PROFILES[profileId];
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, AdminDailyPostBundle>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadAdminPostBundle(
+  date: string,
+  profile: AdminPostProfile,
+): AdminDailyPostBundle {
+  const key = `${date}:${profile}`;
+  const stored = readAllStored();
+  const hit = stored[key];
+  if (hit && Array.isArray(hit.posts) && hit.posts.length === 3) {
     return {
-      id: profileId,
-      displayName: String(d.displayName || fallback.displayName),
-      handle: normalizeBrandHandle(profileId, typeof d.handle === 'string' ? d.handle : null),
-      tagline: String(d.tagline || fallback.tagline),
-      voiceNotes: String(d.voiceNotes || fallback.voiceNotes),
-      signatureTopics: fallback.signatureTopics,
-      accentHex: String(d.accentHex || fallback.accentHex),
-      ctaUrlHint: String(d.ctaUrlHint || fallback.ctaUrlHint),
-      updatedAt: String(d.updatedAtIso || fallback.updatedAt),
+      ...hit,
+      handle: getProfileHandle(profile),
+      posts: hit.posts.map((p) => ({
+        ...p,
+        copy: normalizeHandles(p.copy),
+        cardTakeaway: normalizeHandles(p.cardTakeaway),
+      })),
     };
-  } catch (err) {
-    console.warn(`[adminPostsStore] Could not read ${path}, using defaults:`, err);
-    return DEFAULT_BRAND_PROFILES[profileId];
   }
+  return buildDefaultBundle(date, profile);
 }
 
-export async function saveBrandProfile(profile: BrandVoiceProfile): Promise<void> {
-  const path = `adminProfiles/${profile.id}`;
-  const nowIso = new Date().toISOString();
+export function saveAdminPostBundle(bundle: AdminDailyPostBundle): void {
+  if (typeof window === 'undefined') return;
   try {
-    await setDoc(doc(db, 'adminProfiles', profile.id), {
-      profileId: profile.id,
-      displayName: profile.displayName.trim().slice(0, 60) || DEFAULT_BRAND_PROFILES[profile.id].displayName,
-      handle: normalizeBrandHandle(profile.id, profile.handle),
-      tagline: profile.tagline.trim().slice(0, 120),
-      voiceNotes: profile.voiceNotes.trim().slice(0, 400),
-      accentHex: profile.accentHex.slice(0, 16),
-      ctaUrlHint: profile.ctaUrlHint.trim().slice(0, 80),
-      updatedAtIso: nowIso,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
-  }
-}
-
-export async function loadDailyPostBatch(
-  profileId: BrandProfileId,
-  dateKey: string,
-): Promise<DailyXPostBatch | null> {
-  const batchId = `${profileId}_${dateKey}`;
-  const path = `adminDailyPosts/${batchId}`;
-  try {
-    const snap = await getDoc(doc(db, 'adminDailyPosts', batchId));
-    if (!snap.exists()) return null;
-    const d = snap.data();
-    if (!Array.isArray(d.posts) || d.posts.length !== 3) return null;
-    return {
-      id: batchId,
-      profileId,
-      dateKey: String(d.dateKey || dateKey),
-      variation: Number(d.variation || 0),
-      provider: d.provider === 'gemini' ? 'gemini' : 'deterministic',
-      posts: d.posts as DailyXPostBatch['posts'],
-      generatedAt: String(d.generatedAt || new Date().toISOString()),
-      updatedAt: String(d.updatedAtIso || new Date().toISOString()),
+    const all = readAllStored();
+    all[bundle.key] = {
+      ...bundle,
+      handle: getProfileHandle(bundle.profile),
+      posts: bundle.posts.map((p) => ({
+        ...p,
+        copy: normalizeHandles(p.copy),
+      })),
+      updatedAt: new Date().toISOString(),
     };
-  } catch (err) {
-    console.warn(`[adminPostsStore] Could not read ${path}:`, err);
-    return null;
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore storage quota errors
   }
-}
-
-export async function saveDailyPostBatch(batch: DailyXPostBatch): Promise<void> {
-  const batchId = `${batch.profileId}_${batch.dateKey}`;
-  const path = `adminDailyPosts/${batchId}`;
-  const nowIso = new Date().toISOString();
-  try {
-    await setDoc(doc(db, 'adminDailyPosts', batchId), {
-      batchId,
-      profileId: batch.profileId,
-      dateKey: batch.dateKey,
-      variation: Math.max(0, Math.min(50, Math.floor(batch.variation))),
-      provider: batch.provider,
-      posts: batch.posts.slice(0, 3),
-      generatedAt: batch.generatedAt.slice(0, 64),
-      updatedAtIso: nowIso,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
-  }
-}
-
-export async function requestGeneratedDailyBatch(
-  profile: BrandVoiceProfile,
-  dateKey: string,
-  variation: number,
-): Promise<DailyXPostBatch> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Sign in with the admin account first.');
-  }
-  const idToken = await user.getIdToken();
-  const resp = await fetch('/api/autopsy/x-posts/generate', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      profileId: profile.id,
-      dateKey,
-      variation,
-      profile: {
-        displayName: profile.displayName,
-        handle: profile.handle,
-        tagline: profile.tagline,
-        voiceNotes: profile.voiceNotes,
-      },
-    }),
-  });
-  const json = (await resp.json()) as { batch?: DailyXPostBatch; error?: string };
-  if (!resp.ok || !json.batch) {
-    throw new Error(json.error || 'Could not generate daily X posts.');
-  }
-  return json.batch;
 }

@@ -708,7 +708,7 @@ export const RecordPage: React.FC<RecordPageProps> = ({
                   : 'Create passcode (min 4 chars)...'
               }
               aria-label="Owner mode passcode"
-              className="flex-1 min-w-[220px] min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-4 text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+              className="w-full sm:flex-1 sm:min-w-[220px] min-w-0 min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-4 text-base sm:text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
             />
             <button
               type="submit"
@@ -1053,7 +1053,7 @@ export const RecordPage: React.FC<RecordPageProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search input, contract, chain, or notes..."
               aria-label="Search track record entries"
-              className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] pl-10 pr-4 text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+              className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] pl-10 pr-4 text-base sm:text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
             />
           </div>
 
@@ -1062,7 +1062,7 @@ export const RecordPage: React.FC<RecordPageProps> = ({
               aria-label="Filter by verdict"
               value={verdictFilter}
               onChange={(e) => setVerdictFilter(e.target.value as VerdictFilter)}
-              className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-xs font-heading font-bold text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+              className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-base sm:text-xs font-heading font-bold text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
             >
               <option value="ALL">All Verdicts</option>
               <option value="TOXIC">TOXIC</option>
@@ -1076,7 +1076,7 @@ export const RecordPage: React.FC<RecordPageProps> = ({
               aria-label="Filter by outcome"
               value={outcomeFilter}
               onChange={(e) => setOutcomeFilter(e.target.value as OutcomeFilter)}
-              className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-xs font-heading font-bold text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+              className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-base sm:text-xs font-heading font-bold text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
             >
               <option value="ALL">All Outcomes</option>
               <option value="none">Pending (none)</option>
@@ -1093,7 +1093,7 @@ export const RecordPage: React.FC<RecordPageProps> = ({
               aria-label="Filter by date range"
               value={datePreset}
               onChange={(e) => setDatePreset(e.target.value as DateRangePreset)}
-              className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-xs font-heading font-bold text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+              className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-base sm:text-xs font-heading font-bold text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
             >
               <option value="ALL">All Dates</option>
               <option value="7D">Last 7 days</option>
@@ -1299,7 +1299,7 @@ export const RecordPage: React.FC<RecordPageProps> = ({
                               e.target.value as Exclude<TrackOutcome, 'none'>,
                             )
                           }
-                          className="w-full min-h-[44px] rounded-full bg-[#0E0E0E] border border-[#2A2A2A] px-3.5 text-xs font-heading font-bold text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+                          className="w-full min-h-[44px] rounded-full bg-[#0E0E0E] border border-[#2A2A2A] px-3.5 text-base sm:text-xs font-heading font-bold text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
                         >
                           <option value="rugged">rugged</option>
                           <option value="dumped">dumped</option>
@@ -1321,7 +1321,7 @@ export const RecordPage: React.FC<RecordPageProps> = ({
                           value={draftNotes}
                           onChange={(e) => setDraftNotes(e.target.value)}
                           placeholder="What happened after the scan?"
-                          className="w-full min-h-[44px] rounded-full bg-[#0E0E0E] border border-[#2A2A2A] px-3.5 text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+                          className="w-full min-h-[44px] rounded-full bg-[#0E0E0E] border border-[#2A2A2A] px-3.5 text-base sm:text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
                         />
                       </div>
                     </div>

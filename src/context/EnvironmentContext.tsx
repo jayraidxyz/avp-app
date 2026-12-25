@@ -10,6 +10,7 @@ import type {
   AvpSection,
   NavTab,
   PlatformEnvironment,
+  UnifiedShellTab,
   ViewingMode,
 } from '../types';
 
@@ -27,6 +28,7 @@ interface PersistedSession {
   viewingMode: ViewingMode;
   avpSection: AvpSection;
   labTab: NavTab;
+  unifiedTab: UnifiedShellTab;
   promptDraft: string;
   wizardStep: 1 | 2 | 3;
   handoffReason: string | null;
@@ -34,8 +36,9 @@ interface PersistedSession {
 
 const DEFAULT_SESSION: PersistedSession = {
   viewingMode: 'here',
-  avpSection: 'workflows',
+  avpSection: 'overview',
   labTab: 'lab',
+  unifiedTab: 'investigate',
   promptDraft:
     'Audit this Solana deployment workflow: check authority locks, pool ratios, and generate a deterministic Incentives / Load / Usage checklist.',
   wizardStep: 1,
@@ -50,8 +53,7 @@ function readSession(): PersistedSession {
     const parsed = JSON.parse(raw) as Partial<PersistedSession>;
     return {
       viewingMode: parsed.viewingMode === 'there' ? 'there' : 'here',
-      avpSection:
-        parsed.avpSection && parsed.avpSection !== 'overview' ? parsed.avpSection : 'workflows',
+      avpSection: parsed.avpSection ?? 'overview',
       labTab: parsed.labTab ?? 'lab',
       promptDraft:
         typeof parsed.promptDraft === 'string' && parsed.promptDraft.length > 0
@@ -62,15 +64,43 @@ function readSession(): PersistedSession {
           ? parsed.wizardStep
           : 1,
       handoffReason: typeof parsed.handoffReason === 'string' ? parsed.handoffReason : null,
+      unifiedTab:
+        parsed.unifiedTab === 'investigate' ||
+        parsed.unifiedTab === 'archive' ||
+        parsed.unifiedTab === 'workspace' ||
+        parsed.unifiedTab === 'method' ||
+        parsed.unifiedTab === 'releases' ||
+        parsed.unifiedTab === 'admin'
+          ? parsed.unifiedTab
+          : 'investigate',
     };
   } catch {
     return DEFAULT_SESSION;
   }
 }
 
+export function mapLabTabToUnifiedTab(tab?: NavTab): UnifiedShellTab {
+  switch (tab) {
+    case 'archive':
+    case 'record':
+      return 'archive';
+    case 'benchmark':
+    case 'partners':
+      return 'workspace';
+    case 'methodology':
+    case 'three-step':
+      return 'method';
+    case 'home':
+    case 'lab':
+    default:
+      return 'investigate';
+  }
+}
+
 export interface ParsedRoute {
   environment: PlatformEnvironment;
   labTab?: NavTab;
+  unifiedTab?: UnifiedShellTab;
   isPublicRecordView: boolean;
   scanId: string | null;
   scanInput: string | null;
@@ -110,6 +140,7 @@ export function parseLocationRoute(): ParsedRoute {
     return {
       environment: 'lab',
       labTab: 'lab',
+      unifiedTab: 'investigate',
       isPublicRecordView: false,
       scanId,
       scanInput,
@@ -121,6 +152,7 @@ export function parseLocationRoute(): ParsedRoute {
     return {
       environment: 'lab',
       labTab: 'record',
+      unifiedTab: 'archive',
       isPublicRecordView: params.get('public') === '1',
       scanId: null,
       scanInput: null,
@@ -132,6 +164,7 @@ export function parseLocationRoute(): ParsedRoute {
     return {
       environment: 'lab',
       labTab: 'methodology',
+      unifiedTab: 'method',
       isPublicRecordView: false,
       scanId: null,
       scanInput: null,
@@ -153,6 +186,7 @@ export function parseLocationRoute(): ParsedRoute {
     return {
       environment: 'lab',
       labTab: 'lab',
+      unifiedTab: 'investigate',
       isPublicRecordView: false,
       scanId,
       scanInput,
@@ -172,6 +206,7 @@ export function parseLocationRoute(): ParsedRoute {
 interface SwitchOptions {
   labTab?: NavTab;
   avpSection?: AvpSection;
+  unifiedTab?: UnifiedShellTab;
   reason?: string;
   scanInput?: string;
   immediate?: boolean;
@@ -185,6 +220,8 @@ interface EnvironmentContextValue {
   setAvpSection: (section: AvpSection) => void;
   labTab: NavTab;
   setLabTab: (tab: NavTab) => void;
+  unifiedTab: UnifiedShellTab;
+  setUnifiedTab: (tab: UnifiedShellTab) => void;
   isPublicRecordView: boolean;
   setPublicRecordView: (publicView: boolean) => void;
   deepLinkScanId: string | null;
@@ -214,6 +251,9 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [labTab, setLabTabState] = useState<NavTab>(
     initialRoute.labTab ?? initialSession.labTab ?? 'lab',
   );
+  const [unifiedTab, setUnifiedTabState] = useState<UnifiedShellTab>(
+    initialRoute.unifiedTab ?? initialSession.unifiedTab ?? 'investigate',
+  );
   const [isPublicRecordView, setIsPublicRecordView] = useState<boolean>(
     initialRoute.isPublicRecordView,
   );
@@ -241,6 +281,7 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
         viewingMode,
         avpSection,
         labTab,
+        unifiedTab,
         promptDraft,
         wizardStep,
         handoffReason,
@@ -249,7 +290,7 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
     } catch {
       // Ignore storage errors
     }
-  }, [viewingMode, avpSection, labTab, promptDraft, wizardStep, handoffReason]);
+  }, [viewingMode, avpSection, labTab, unifiedTab, promptDraft, wizardStep, handoffReason]);
 
   // Browser back / forward navigation support
   useEffect(() => {
@@ -257,6 +298,7 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
       const parsed = parseLocationRoute();
       setEnvironment(parsed.environment);
       if (parsed.labTab) setLabTabState(parsed.labTab);
+      if (parsed.unifiedTab) setUnifiedTabState(parsed.unifiedTab);
       setIsPublicRecordView(parsed.isPublicRecordView);
       setDeepLinkScanId(parsed.scanId);
       setDeepLinkInput(parsed.scanInput);
@@ -287,15 +329,15 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
         targetUrl = '/avp100x';
       } else if (nextEnv === 'lab') {
         if (nextLabTab === 'record') {
-          targetUrl = '/archive';
+          targetUrl = publicView ? '/record?public=1' : '/record';
         } else if (nextLabTab === 'methodology') {
-          targetUrl = '/method';
+          targetUrl = '/methodology';
         } else if (nextLabTab === 'crossover') {
           targetUrl = '/';
         } else if (scanInputValue) {
-          targetUrl = `/?input=${encodeURIComponent(scanInputValue)}`;
+          targetUrl = `/lab?input=${encodeURIComponent(scanInputValue)}`;
         } else {
-          targetUrl = '/archive';
+          targetUrl = '/lab';
         }
       }
       if (modeOverride === 'there' && !targetUrl.includes('?')) {
@@ -350,6 +392,10 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [environment, viewingMode, syncUrl],
   );
 
+  const setUnifiedTab = useCallback((tab: UnifiedShellTab) => {
+    setUnifiedTabState(tab);
+  }, []);
+
   const clearDeepLink = useCallback(() => {
     setDeepLinkScanId(null);
     setDeepLinkInput(null);
@@ -364,6 +410,7 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
       const {
         labTab: nextLabTab,
         avpSection: nextAvpSection,
+        unifiedTab: nextUnifiedTab,
         reason,
         scanInput: nextScanInput,
         immediate = false,
@@ -374,6 +421,19 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
       const commitSwitch = () => {
         if (nextAvpSection) setAvpSectionState(nextAvpSection);
         if (nextLabTab) setLabTabState(nextLabTab);
+        if (nextUnifiedTab) {
+          setUnifiedTabState(nextUnifiedTab);
+        } else if (nextAvpSection === 'releases') {
+          setUnifiedTabState('releases');
+        } else if (
+          nextAvpSection === 'workflows' ||
+          nextAvpSection === 'prompt-studio' ||
+          nextAvpSection === 'agent-setup'
+        ) {
+          setUnifiedTabState('workspace');
+        } else if (nextLabTab) {
+          setUnifiedTabState(mapLabTabToUnifiedTab(nextLabTab));
+        }
         if (nextScanInput) {
           setDeepLinkInput(nextScanInput);
           setDeepLinkScanId(null);
@@ -406,8 +466,8 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
         target === 'avp'
           ? 'Entering AVP100x Primary Platform'
           : target === 'lab'
-            ? reason || 'Entering Companion Lab Sandbox'
-            : 'Returning to Brand Crest';
+            ? reason || 'Entering Toxicology Archive'
+            : 'Returning to Crossover Gate';
 
       setVeil((prev) => ({
         active: true,
@@ -439,6 +499,8 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
         setAvpSection,
         labTab,
         setLabTab,
+        unifiedTab,
+        setUnifiedTab,
         isPublicRecordView,
         setPublicRecordView,
         deepLinkScanId,

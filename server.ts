@@ -6,7 +6,6 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createLabRouter } from './server/labRoutes';
-import { createAutopsyRouter } from './server/autopsy/routes';
 import { IpRateLimiter } from './server/rateLimit';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -87,7 +86,6 @@ async function startServer() {
 
   app.use(express.json({ limit: '4mb' }));
   app.use('/api/lab', createLabRouter());
-  app.use('/api/autopsy', createAutopsyRouter());
   app.use('/api/gemini', geminiRateLimiter.middleware());
 
   // Multi-turn Gemini chat endpoint

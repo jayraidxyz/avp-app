@@ -502,8 +502,8 @@ export const ThreeStepPage: React.FC<ThreeStepPageProps> = ({
       </motion.div>
 
       {/* Analyst Scorecard + Saved Audits */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <ClayCard className="lg:col-span-7 p-5 sm:p-6 space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start min-w-0">
+        <ClayCard className="lg:col-span-7 min-w-0 p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-heading font-bold text-xl text-white">
@@ -539,7 +539,7 @@ export const ThreeStepPage: React.FC<ThreeStepPageProps> = ({
                   value={protocolName}
                   onChange={(e) => setProtocolName(e.target.value)}
                   placeholder="e.g., Solana, Jito, Ethena, or token address..."
-                  className="w-full min-h-[48px] rounded-full bg-[#161616] border border-[#2A2A2A] px-4 text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+                  className="w-full min-h-[48px] rounded-full bg-[#161616] border border-[#2A2A2A] px-4 text-base sm:text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
                 />
               </div>
 
@@ -638,7 +638,7 @@ export const ThreeStepPage: React.FC<ThreeStepPageProps> = ({
                 maxLength={2000}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                className="w-full rounded-[16px] bg-[#161616] border border-[#2A2A2A] p-3.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+                className="w-full rounded-[16px] bg-[#161616] border border-[#2A2A2A] p-3.5 text-base sm:text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
               />
             </div>
 
@@ -715,7 +715,7 @@ export const ThreeStepPage: React.FC<ThreeStepPageProps> = ({
         </ClayCard>
 
         {/* Saved Protocol Audits from Firestore */}
-        <div className="lg:col-span-5 space-y-3">
+        <div className="lg:col-span-5 min-w-0 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-heading font-bold text-sm uppercase tracking-wider text-[#B3B3B3]">
               Saved Protocol Audits (Saved Vault)

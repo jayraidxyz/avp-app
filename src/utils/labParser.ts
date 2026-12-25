@@ -61,7 +61,7 @@ export function parseLabInput(rawInput: string): ParsedInput {
     return {
       raw,
       kind: 'solana_address',
-      label: 'Solana address detected',
+      label: 'Solana mint or wallet address',
       normalized: raw,
       chainHint: 'solana',
       valid: true,
@@ -85,7 +85,7 @@ export function parseLabInput(rawInput: string): ParsedInput {
       label: 'Unsupported URL',
       normalized: raw,
       valid: false,
-      error: 'Paste a DexScreener or Pump.fun link, contract address, ticker, or @handle.',
+      error: 'Paste a Solana mint, wallet address, ticker, @handle, DexScreener, or Pump.fun link.',
     };
   }
 

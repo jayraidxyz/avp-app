@@ -773,7 +773,7 @@ export const BenchmarkPage: React.FC = () => {
             </p>
           </div>
 
-          <form onSubmit={handleFreezeRun} className="flex flex-wrap items-center gap-2">
+          <form onSubmit={handleFreezeRun} className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
             <input
               type="text"
               maxLength={80}
@@ -781,7 +781,7 @@ export const BenchmarkPage: React.FC = () => {
               onChange={(e) => setRunNameInput(e.target.value)}
               placeholder={`Run name (e.g. Baseline v${RULES_VERSION})`}
               aria-label="Frozen run name"
-              className="min-h-[44px] w-56 rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-xs text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+              className="min-h-[44px] w-full sm:w-56 rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-base sm:text-xs text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
             />
             <button
               type="submit"
@@ -887,8 +887,8 @@ export const BenchmarkPage: React.FC = () => {
       </ClayCard>
 
       {/* Confusion Matrix + Add Case & CSV Controls */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <ClayCard className="lg:col-span-5 p-5 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start min-w-0">
+        <ClayCard className="lg:col-span-5 min-w-0 p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-heading font-bold text-base text-white">Confusion Matrix</h2>
             <span className="font-mono-handle text-xs text-[#B3B3B3]">
@@ -953,7 +953,7 @@ export const BenchmarkPage: React.FC = () => {
         </ClayCard>
 
         {/* Add Case Form + CSV Import/Export */}
-        <ClayCard className="lg:col-span-7 p-5 space-y-4">
+        <ClayCard className="lg:col-span-7 min-w-0 p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <FlaskConical className="w-4 h-4 text-[#FF554A]" />
@@ -1002,7 +1002,7 @@ export const BenchmarkPage: React.FC = () => {
                   value={labelInput}
                   onChange={(e) => setLabelInput(e.target.value)}
                   placeholder="e.g., Token name"
-                  className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+                  className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-base sm:text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
                 />
               </div>
 
@@ -1017,7 +1017,7 @@ export const BenchmarkPage: React.FC = () => {
                   value={contractInput}
                   onChange={(e) => setContractInput(e.target.value)}
                   placeholder="Solana / 0x... / @handle"
-                  className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-sm text-white font-mono-handle placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+                  className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-base sm:text-sm text-white font-mono-handle placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
                 />
               </div>
 
@@ -1029,7 +1029,7 @@ export const BenchmarkPage: React.FC = () => {
                   id="bench-expected"
                   value={expectedInput}
                   onChange={(e) => setExpectedInput(e.target.value as 'RUG' | 'LEGIT')}
-                  className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-sm font-heading font-bold text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+                  className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-base sm:text-sm font-heading font-bold text-white focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
                 >
                   <option value="RUG">RUG</option>
                   <option value="LEGIT">LEGIT</option>
@@ -1049,7 +1049,7 @@ export const BenchmarkPage: React.FC = () => {
                   value={notesInput}
                   onChange={(e) => setNotesInput(e.target.value)}
                   placeholder="Optional provenance, post-mortem link, or date..."
-                  className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
+                  className="w-full min-h-[44px] rounded-full bg-[#050505] border border-[#2A2A2A] px-3.5 text-base sm:text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none focus:ring-2 focus:ring-[#FF554A]"
                 />
               </div>
 

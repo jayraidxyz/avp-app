@@ -4,10 +4,14 @@ import net from 'net';
 import { GoogleGenAI } from '@google/genai';
 import {
   BirdeyeLiquidityOhlcCandle,
+  BubblemapsClusterSnapshot,
   LabCandidatePair,
   LinkCheckResult,
   LiquidityOhlcSnapshot,
+  MashupNarrativeData,
   NewsItem,
+  SolanaTickerItem,
+  SolanaTickerResponse,
   SourceStatus,
   Stage1IdentityData,
   Stage2SafetyData,
@@ -16,6 +20,8 @@ import {
   Stage5NarrativeData,
   StageResponse,
   TerminalFinding,
+  WalletLookupResult,
+  WalletTokenHolding,
   XAccountSnapshot,
   XPostItem,
 } from '../src/types/lab';
@@ -27,6 +33,7 @@ const UPSTREAM_TIMEOUT_MS = 8_000;
 
 // In-memory protection layers (reset on server restart — no external DB)
 const labCache = new TtlCache();
+const tickerCache = new TtlCache(20_000, 12);
 const inFlightDeduper = new InFlightDeduper();
 const sourceCircuitBreaker = new SourceCircuitBreaker(3, 60_000);
 
@@ -343,6 +350,18 @@ const BIRDEYE_CHAIN_MAP: Record<string, string> = {
   polygon: 'polygon',
   optimism: 'optimism',
   avalanche: 'avalanche',
+};
+
+const BUBBLEMAPS_CHAIN_MAP: Record<string, string> = {
+  solana: 'sol',
+  ethereum: 'eth',
+  eth: 'eth',
+  bsc: 'bsc',
+  base: 'base',
+  arbitrum: 'arbi',
+  polygon: 'poly',
+  avalanche: 'avax',
+  fantom: 'ftm',
 };
 
 interface DexScreenerPairRaw {
@@ -678,13 +697,218 @@ export function createLabRouter(): Router {
       .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
       .slice(0, 12);
 
+    // If a Solana base58 address has 0 DEX pairs, inspect it on Solana RPC as a Wallet Address
+    let walletLookup: WalletLookupResult | null = null;
+    if (detectedType === 'solana_address' && candidates.length === 0) {
+      walletLookup = await lookupSolanaWallet(normalized);
+      if (walletLookup.ok && !walletLookup.isMintAccount) {
+        detectedType = 'wallet_address';
+      }
+    }
+
     return res.json({
       detectedType,
       normalizedQuery: normalized,
       candidates,
+      walletLookup,
       sourceStatus: status,
     });
   });
+
+  async function lookupSolanaWallet(address: string): Promise<WalletLookupResult> {
+    const heliusKey = process.env.HELIUS_API_KEY;
+    const rpcUrl = heliusKey
+      ? `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`
+      : 'https://api.mainnet-beta.solana.com';
+    const sourceLabel = heliusKey ? 'Helius Solana RPC' : 'Solana Mainnet RPC';
+
+    const cacheKey = `solana_wallet:${address}`;
+    const cached = getCached<WalletLookupResult>(cacheKey);
+    if (cached) return cached;
+
+    const rpcCall = async <T>(method: string, params: unknown[]): Promise<T | null> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      try {
+        const resp = await fetch(rpcUrl, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        });
+        clearTimeout(timer);
+        if (!resp.ok) return null;
+        const json = (await resp.json()) as { result?: T; error?: unknown };
+        if (json.error || json.result === undefined) return null;
+        return json.result;
+      } catch {
+        clearTimeout(timer);
+        return null;
+      }
+    };
+
+    try {
+      const [acctRes, balRes, splRes, tok22Res] = await Promise.all([
+        rpcCall<{ value?: { owner?: string; data?: { parsed?: { type?: string } } } | null }>(
+          'getAccountInfo',
+          [address, { encoding: 'jsonParsed' }],
+        ),
+        rpcCall<{ value?: number }>('getBalance', [address]),
+        rpcCall<{
+          value?: {
+            account?: {
+              data?: {
+                parsed?: {
+                  info?: {
+                    mint?: string;
+                    tokenAmount?: { uiAmount?: number | null; decimals?: number };
+                  };
+                };
+              };
+            };
+          }[];
+        }>('getTokenAccountsByOwner', [
+          address,
+          { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
+          { encoding: 'jsonParsed' },
+        ]),
+        rpcCall<{
+          value?: {
+            account?: {
+              data?: {
+                parsed?: {
+                  info?: {
+                    mint?: string;
+                    tokenAmount?: { uiAmount?: number | null; decimals?: number };
+                  };
+                };
+              };
+            };
+          }[];
+        }>('getTokenAccountsByOwner', [
+          address,
+          { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' },
+          { encoding: 'jsonParsed' },
+        ]),
+      ]);
+
+      if (!balRes && !splRes && !acctRes) {
+        return {
+          address,
+          ok: false,
+          solBalance: null,
+          tokenCount: 0,
+          holdings: [],
+          fetchedAt: Date.now(),
+          source: sourceLabel,
+          error: 'Could not check Solana RPC for wallet balances.',
+        };
+      }
+
+      const ownerProgram = acctRes?.value?.owner || '';
+      const parsedType = acctRes?.value?.data?.parsed?.type || '';
+      const isMintAccount =
+        (ownerProgram === 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' ||
+          ownerProgram === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb') &&
+        parsedType === 'mint';
+
+      const solLamports = typeof balRes?.value === 'number' ? balRes.value : null;
+      const solBalance =
+        solLamports !== null ? Number((solLamports / 1_000_000_000).toFixed(4)) : null;
+
+      const rawAccounts = [...(splRes?.value || []), ...(tok22Res?.value || [])];
+      const byMint = new Map<string, { uiAmount: number; decimals: number }>();
+
+      for (const acc of rawAccounts) {
+        const info = acc?.account?.data?.parsed?.info;
+        const mint = info?.mint;
+        const uiAmt = Number(info?.tokenAmount?.uiAmount ?? 0);
+        const decimals = Number(info?.tokenAmount?.decimals ?? 0);
+        if (!mint || !Number.isFinite(uiAmt) || uiAmt <= 0) continue;
+        const prev = byMint.get(mint);
+        byMint.set(mint, {
+          uiAmount: (prev?.uiAmount || 0) + uiAmt,
+          decimals,
+        });
+      }
+
+      const sortedMints = Array.from(byMint.entries())
+        .sort((a, b) => b[1].uiAmount - a[1].uiAmount)
+        .slice(0, 12);
+
+      // Enrich top held mints via DexScreener batched tokens lookup
+      const pairByMint = new Map<
+        string,
+        { symbol: string; name: string; priceUsd: number | null; liquidityUsd: number | null; url: string | null }
+      >();
+
+      if (sortedMints.length > 0) {
+        const mintList = sortedMints.map(([m]) => m).join(',');
+        const dexEnrich = await fetchJsonWithRetry<{ pairs?: DexScreenerPairRaw[] | null }>(
+          'DexScreener Wallet Enrichment',
+          `https://api.dexscreener.com/latest/dex/tokens/${mintList}`,
+          {},
+          0,
+        );
+        for (const p of dexEnrich.data?.pairs || []) {
+          const mint = p.baseToken?.address;
+          if (!mint) continue;
+          const liq = Number(p.liquidity?.usd || 0);
+          const existing = pairByMint.get(mint);
+          if (!existing || liq > (existing.liquidityUsd || 0)) {
+            const parsedPrice = p.priceUsd ? Number(p.priceUsd) : null;
+            pairByMint.set(mint, {
+              symbol: String(p.baseToken?.symbol || '').trim() || 'TOKEN',
+              name: String(p.baseToken?.name || '').trim() || 'SPL Token',
+              priceUsd: parsedPrice !== null && Number.isFinite(parsedPrice) ? parsedPrice : null,
+              liquidityUsd: Number.isFinite(liq) ? liq : null,
+              url: p.url || null,
+            });
+          }
+        }
+      }
+
+      const holdings: WalletTokenHolding[] = sortedMints.map(([mint, amt]) => {
+        const meta = pairByMint.get(mint);
+        const priceUsd = meta?.priceUsd ?? null;
+        return {
+          mint,
+          symbol: meta?.symbol ?? null,
+          name: meta?.name ?? null,
+          uiAmount: amt.uiAmount,
+          decimals: amt.decimals,
+          priceUsd,
+          valueUsd: priceUsd !== null ? Number((amt.uiAmount * priceUsd).toFixed(2)) : null,
+          liquidityUsd: meta?.liquidityUsd ?? null,
+          pairUrl: meta?.url ?? null,
+        };
+      });
+
+      const result: WalletLookupResult = {
+        address,
+        ok: true,
+        isMintAccount,
+        solBalance,
+        tokenCount: byMint.size,
+        holdings,
+        fetchedAt: Date.now(),
+        source: sourceLabel,
+      };
+      setCached(cacheKey, result);
+      return result;
+    } catch {
+      return {
+        address,
+        ok: false,
+        solBalance: null,
+        tokenCount: 0,
+        holdings: [],
+        fetchedAt: Date.now(),
+        source: sourceLabel,
+        error: 'Could not check Solana RPC for wallet holdings.',
+      };
+    }
+  }
 
   // Stage 1: Identity
   router.get('/stage/1', async (req, res) => {
@@ -1389,6 +1613,88 @@ export function createLabRouter(): Router {
       } satisfies StageResponse<Stage3LiquidityData>);
     }
 
+    // Real Bubblemaps wallet-bundling & cluster check (falls back honestly if unindexed/unavailable)
+    const bmChain = BUBBLEMAPS_CHAIN_MAP[chainId];
+    let bubblemaps: BubblemapsClusterSnapshot | null = null;
+    if (bmChain) {
+      const bmMapUrl = `https://app.bubblemaps.io/${bmChain}/token/${encodeURIComponent(address)}`;
+      const bmRes = await fetchJsonWithRetry<{
+        nodes?: { percentage?: number; amount?: number; is_contract?: boolean }[];
+        links?: { source?: number; target?: number }[];
+        decentralization_score?: number;
+        dt_update?: string;
+      }>(
+        'Bubblemaps',
+        `https://api-legacy.bubblemaps.io/map-data?token=${encodeURIComponent(address)}&chain=${bmChain}`,
+        {},
+        0,
+      );
+      sources.push(bmRes.status);
+
+      const nodes = Array.isArray(bmRes.data?.nodes) ? bmRes.data.nodes : [];
+      const links = Array.isArray(bmRes.data?.links) ? bmRes.data.links : [];
+      if (bmRes.status.ok && nodes.length > 0) {
+        const adj = new Map<number, number[]>();
+        for (const l of links) {
+          if (typeof l.source === 'number' && typeof l.target === 'number') {
+            adj.set(l.source, [...(adj.get(l.source) || []), l.target]);
+            adj.set(l.target, [...(adj.get(l.target) || []), l.source]);
+          }
+        }
+        const visited = new Set<number>();
+        let maxClusterPct = 0;
+        let clusterCount = 0;
+        for (let i = 0; i < nodes.length; i++) {
+          if (visited.has(i) || !adj.has(i)) continue;
+          const queue = [i];
+          visited.add(i);
+          let clusterPct = 0;
+          let componentSize = 0;
+          while (queue.length > 0) {
+            const cur = queue.shift()!;
+            componentSize += 1;
+            const nodePct = Number(nodes[cur]?.percentage || 0);
+            if (Number.isFinite(nodePct)) clusterPct += nodePct;
+            for (const nxt of adj.get(cur) || []) {
+              if (!visited.has(nxt)) {
+                visited.add(nxt);
+                queue.push(nxt);
+              }
+            }
+          }
+          if (componentSize >= 2) {
+            clusterCount += 1;
+            if (clusterPct > maxClusterPct) maxClusterPct = clusterPct;
+          }
+        }
+        const rawScore = bmRes.data?.decentralization_score;
+        bubblemaps = {
+          checked: true,
+          chain: bmChain,
+          decentralizationScore:
+            typeof rawScore === 'number' && Number.isFinite(rawScore)
+              ? Number(rawScore.toFixed(1))
+              : null,
+          topClusterPct:
+            clusterCount > 0 ? Number(Math.min(100, maxClusterPct).toFixed(2)) : 0,
+          bundledClustersCount: clusterCount,
+          mapUrl: bmMapUrl,
+        };
+      } else {
+        bubblemaps = {
+          checked: false,
+          chain: bmChain,
+          decentralizationScore: null,
+          topClusterPct: null,
+          bundledClustersCount: null,
+          mapUrl: bmMapUrl,
+          reason:
+            bmRes.status.error ||
+            'Could not check Bubblemaps cluster graph for this token.',
+        };
+      }
+    }
+
     const data: Stage3LiquidityData = {
       liquidityUsd,
       lpLockedOrBurnedPct,
@@ -1401,6 +1707,7 @@ export function createLabRouter(): Router {
       topHolders,
       extraProviderUsed,
       liquidityOhlc,
+      bubblemaps,
     };
 
     const refUrl = targetPair?.url || `https://dexscreener.com/${chainId}/${address}`;
@@ -1471,6 +1778,26 @@ export function createLabRouter(): Router {
         }),
         sourceName: 'Birdeye Liquidity OHLC v3',
         sourceUrl: liquidityOhlc.sourceUrl,
+      });
+    }
+
+    if (bubblemaps) {
+      const highBundle =
+        bubblemaps.checked &&
+        bubblemaps.topClusterPct !== null &&
+        bubblemaps.topClusterPct >= 15;
+      findings.push({
+        id: `s3_bm_${Date.now()}`,
+        stage: 3,
+        timestamp: ts,
+        severity: !bubblemaps.checked ? 'WARN' : highBundle ? 'FLAG' : 'INFO',
+        label: 'Bubblemaps bundling',
+        summary: bubblemaps.checked
+          ? `Detected ${bubblemaps.bundledClustersCount ?? 0} linked cluster(s) · Largest cluster ${bubblemaps.topClusterPct ?? 0}%`
+          : bubblemaps.reason || 'Could not check Bubblemaps wallet bundling.',
+        rawValue: JSON.stringify(bubblemaps),
+        sourceName: 'Bubblemaps',
+        sourceUrl: bubblemaps.mapUrl,
       });
     }
 
@@ -2062,6 +2389,536 @@ export function createLabRouter(): Router {
       dailyFeesUsd: llamaDailyFeesUsd,
       annualizedFeeYieldPct,
       sources: [dexRes.status, protocolsRes.status],
+    });
+  });
+
+  // Live newly-minted & active Solana memecoin stream (DexScreener profiles, boosts & live pairs)
+  const EXCLUDED_BASE_MINTS = new Set([
+    'So11111111111111111111111111111111111111112',
+    'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+  ]);
+
+  router.get('/solana-ticker', stageRateLimiter.middleware(), async (_req, res) => {
+    const cacheKey = 'solana_ticker_v1';
+    const cached = tickerCache.get<SolanaTickerResponse>(cacheKey);
+    if (cached) {
+      return res.json(cached);
+    }
+
+    const result = await inFlightDeduper.run<SolanaTickerResponse>(cacheKey, async () => {
+      const cachedInner = tickerCache.get<SolanaTickerResponse>(cacheKey);
+      if (cachedInner) return cachedInner;
+
+      const fetchDirectJson = async <T,>(url: string): Promise<T | null> => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5500);
+        try {
+          const resp = await fetch(url, {
+            signal: controller.signal,
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'ToxicologyArchiveLab/1.0',
+            },
+          });
+          clearTimeout(timer);
+          if (!resp.ok) return null;
+          return (await resp.json()) as T;
+        } catch {
+          clearTimeout(timer);
+          return null;
+        }
+      };
+
+      type BoostOrProfileEntry = { chainId?: string; tokenAddress?: string };
+
+      const [boostsRes, profilesRes, pumpSearchRes] = await Promise.allSettled([
+        fetchDirectJson<BoostOrProfileEntry[]>(
+          'https://api.dexscreener.com/token-boosts/latest/v1',
+        ),
+        fetchDirectJson<BoostOrProfileEntry[]>(
+          'https://api.dexscreener.com/token-profiles/latest/v1',
+        ),
+        fetchDirectJson<{ pairs?: DexScreenerPairRaw[] | null }>(
+          'https://api.dexscreener.com/latest/dex/search?q=pump',
+        ),
+      ]);
+
+      const mintOrder: string[] = [];
+      const seenMints = new Set<string>();
+      const pushMint = (rawAddr?: string) => {
+        const addr = String(rawAddr || '').trim();
+        if (
+          !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr) ||
+          EXCLUDED_BASE_MINTS.has(addr) ||
+          seenMints.has(addr)
+        ) {
+          return;
+        }
+        seenMints.add(addr);
+        mintOrder.push(addr);
+      };
+
+      if (profilesRes.status === 'fulfilled' && Array.isArray(profilesRes.value)) {
+        for (const entry of profilesRes.value) {
+          if (entry?.chainId === 'solana') pushMint(entry.tokenAddress);
+        }
+      }
+      if (boostsRes.status === 'fulfilled' && Array.isArray(boostsRes.value)) {
+        for (const entry of boostsRes.value) {
+          if (entry?.chainId === 'solana') pushMint(entry.tokenAddress);
+        }
+      }
+
+      const candidatePairs: DexScreenerPairRaw[] = [];
+      if (mintOrder.length > 0) {
+        const batchMints = mintOrder.slice(0, 24);
+        const tokenPairsData = await fetchDirectJson<{ pairs?: DexScreenerPairRaw[] | null }>(
+          `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(batchMints.join(','))}`,
+        );
+        if (Array.isArray(tokenPairsData?.pairs)) {
+          candidatePairs.push(...tokenPairsData.pairs);
+        }
+      }
+
+      if (
+        pumpSearchRes.status === 'fulfilled' &&
+        Array.isArray(pumpSearchRes.value?.pairs)
+      ) {
+        candidatePairs.push(...pumpSearchRes.value.pairs);
+      }
+
+      const bestByMint = new Map<string, DexScreenerPairRaw>();
+      for (const pair of candidatePairs) {
+        if (pair?.chainId !== 'solana') continue;
+        const mint = String(pair.baseToken?.address || '').trim();
+        if (!mint || EXCLUDED_BASE_MINTS.has(mint)) continue;
+        const symbol = String(pair.baseToken?.symbol || '').trim();
+        if (!symbol) continue;
+        const prev = bestByMint.get(mint);
+        const prevLiq = Number(prev?.liquidity?.usd || 0);
+        const currLiq = Number(pair.liquidity?.usd || 0);
+        if (!prev || currLiq > prevLiq) {
+          bestByMint.set(mint, pair);
+        }
+      }
+
+      const items: SolanaTickerItem[] = Array.from(bestByMint.values())
+        .map((pair): SolanaTickerItem => {
+          const priceNum = pair.priceUsd !== undefined ? Number(pair.priceUsd) : NaN;
+          const vol24 = pair.volume?.h24;
+          const chg24 = pair.priceChange?.h24;
+          const liq = pair.liquidity?.usd;
+          return {
+            address: String(pair.baseToken?.address || ''),
+            symbol: String(pair.baseToken?.symbol || '???').slice(0, 16),
+            name: String(pair.baseToken?.name || pair.baseToken?.symbol || 'Solana Token').slice(0, 48),
+            priceUsd: Number.isFinite(priceNum) && priceNum > 0 ? priceNum : null,
+            volume24hUsd: typeof vol24 === 'number' && Number.isFinite(vol24) ? vol24 : null,
+            priceChange24h: typeof chg24 === 'number' && Number.isFinite(chg24) ? chg24 : null,
+            liquidityUsd: typeof liq === 'number' && Number.isFinite(liq) ? liq : null,
+            pairCreatedAt:
+              typeof pair.pairCreatedAt === 'number' && Number.isFinite(pair.pairCreatedAt)
+                ? pair.pairCreatedAt
+                : null,
+            dexId: pair.dexId ? String(pair.dexId) : null,
+            url: String(
+              pair.url ||
+                `https://dexscreener.com/solana/${encodeURIComponent(String(pair.baseToken?.address || ''))}`,
+            ),
+          };
+        })
+        .filter((item) => item.priceUsd !== null || (item.volume24hUsd ?? 0) > 0)
+        .sort((a, b) => {
+          // Prioritize newly minted / fresh tokens and active 24h volume
+          const aScore = (a.volume24hUsd ?? 0) + (a.pairCreatedAt && Date.now() - a.pairCreatedAt < 86_400_000 ? 250_000 : 0);
+          const bScore = (b.volume24hUsd ?? 0) + (b.pairCreatedAt && Date.now() - b.pairCreatedAt < 86_400_000 ? 250_000 : 0);
+          return bScore - aScore;
+        })
+        .slice(0, 18);
+
+      const payload: SolanaTickerResponse =
+        items.length > 0
+          ? {
+              ok: true,
+              items,
+              fetchedAt: Date.now(),
+              source: 'DexScreener',
+            }
+          : {
+              ok: false,
+              items: [],
+              fetchedAt: Date.now(),
+              source: 'DexScreener',
+              error: 'Could not check live Solana memecoin feed right now.',
+            };
+
+      if (payload.ok) {
+        tickerCache.set(cacheKey, payload);
+      }
+      return payload;
+    });
+
+    return res.json(result);
+  });
+
+  function extractInteractionText(interaction: {
+    outputs?: Array<{ type?: string; text?: string }>;
+  }): string {
+    const outputs = interaction.outputs || [];
+    for (let i = outputs.length - 1; i >= 0; i--) {
+      if (outputs[i]?.type === 'text' && typeof outputs[i].text === 'string') {
+        return outputs[i].text!;
+      }
+    }
+    return '';
+  }
+
+  function buildDeterministicMashupNarrative(
+    input: Record<string, unknown>,
+  ): MashupNarrativeData {
+    const isWallet = input.kind === 'wallet';
+    if (isWallet) {
+      const holdings = Array.isArray(input.holdings) ? input.holdings : [];
+      const solBalance =
+        typeof input.solBalance === 'number' ? `${input.solBalance} SOL` : 'unavailable SOL';
+      const tokenCount = Number(input.tokenCount ?? holdings.length ?? 0);
+      return {
+        combinedTakeaway: sanitizeNoAdviceText(
+          `Wallet holds ${solBalance} across ${tokenCount} SPL token account(s); inspect each token mint separately before trusting liquidity.`,
+        ),
+        narrativeSummary: sanitizeNoAdviceText(
+          `On-chain Solana RPC inspection queried the address balance (${solBalance}) and ${tokenCount} non-zero SPL/Token-2022 accounts enriched with live DexScreener pair liquidity.`,
+        ),
+        plainEnglishContext:
+          'A wallet check shows what tokens a specific address holds right now. Holding many memecoins does not verify those tokens are liquid or safe — tap any token card to inspect its contract.',
+        agentFindings: [
+          `SOL balance verified via Solana RPC: ${solBalance}.`,
+          `Active SPL token accounts detected: ${tokenCount}.`,
+          'Held token contract authorities (Mint/Freeze) remain unverified until you run an individual token scan.',
+        ],
+        builderTakeaway:
+          'Always resolve both standard SPL (Tokenkeg) and Token-2022 programs when auditing wallet inventory so transfer-fee or permanent-delegate mints are never missed.',
+        source: 'deterministic',
+        generatedAt: Date.now(),
+      };
+    }
+
+    const tokenObj = (input.token as Record<string, unknown> | undefined) || {};
+    const symbol = String(tokenObj.symbol || input.symbol || 'Token');
+    const verdict = String(input.verdict || 'UNVERIFIED');
+    const liqUsd = (input.liquidity as Record<string, unknown> | undefined)?.liquidityUsd;
+    const volUsd = (input.market as Record<string, unknown> | undefined)?.volume24hUsd;
+    const flags = Number(input.flagsObserved ?? 0);
+    const unverifiedCount = Number(input.couldNotCheckCount ?? 0);
+
+    return {
+      combinedTakeaway: sanitizeNoAdviceText(
+        `${symbol}: Verdict ${verdict} · Liquidity ${formatCompactUsdServer(liqUsd)} · 24h Vol ${formatCompactUsdServer(volUsd)} · ${flags} flag(s), ${unverifiedCount} unverified gap(s).`,
+      ),
+      narrativeSummary: sanitizeNoAdviceText(
+        `${symbol} combines ${formatCompactUsdServer(liqUsd)} in pool liquidity with ${formatCompactUsdServer(volUsd)} in 24h reported volume. ${flags > 0 ? `${flags} contract or distribution flag(s) were observed across live feeds.` : 'Zero automated risk flags were triggered across responding feeds.'}`,
+      ),
+      plainEnglishContext:
+        unverifiedCount > 0
+          ? `Several telemetry feeds returned "Could not check" (${unverifiedCount} gap(s)). Under Toxicology Archive rules, missing authority, LP lock, or cluster data means verify independently rather than assuming safety.`
+          : 'Core contract authority, liquidity depth, and social link checks responded. Compare 24h trading volume against pool depth to gauge slippage and exit risk.',
+      agentFindings: [
+        `Pool depth measured at ${formatCompactUsdServer(liqUsd)} with ${formatCompactUsdServer(volUsd)} 24h turnover.`,
+        `${flags} risk flag(s) detected by deterministic rules engine.`,
+        `${unverifiedCount} check(s) could not verify upstream data and remain explicitly marked.`,
+      ],
+      builderTakeaway:
+        'Separate deterministic contract checks from narrative generation and abstain loudly whenever an upstream RPC or cluster indexer times out.',
+      source: 'deterministic',
+      generatedAt: Date.now(),
+    };
+  }
+
+  // Avp100x Narrative Engine Endpoint for Unified Cross-Engine Mashup (Interactions API + deterministic fallback)
+  router.post('/mashup-narrative', scanRateLimiter.middleware(), async (req, res) => {
+    const payload = req.body?.payload;
+    if (!payload || typeof payload !== 'object') {
+      return res.status(400).json({ error: 'payload object is required.' });
+    }
+
+    const fallback = buildDeterministicMashupNarrative(payload as Record<string, unknown>);
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return res.json(fallback);
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const schema = {
+      type: 'object',
+      properties: {
+        combinedTakeaway: {
+          type: 'string',
+          description: 'Single crisp sentence merging Toxicology evidence and Avp100x context.',
+        },
+        narrativeSummary: {
+          type: 'string',
+          description: '2-sentence objective narrative based solely on provided telemetry.',
+        },
+        plainEnglishContext: {
+          type: 'string',
+          description: '2-sentence beginner-friendly explanation of what these metrics mean.',
+        },
+        agentFindings: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Exactly 3 short factual bullets observed in the payload.',
+        },
+        builderTakeaway: {
+          type: 'string',
+          description: '1 concrete Web3 engineering or token-design takeaway.',
+        },
+      },
+      required: [
+        'combinedTakeaway',
+        'narrativeSummary',
+        'plainEnglishContext',
+        'agentFindings',
+        'builderTakeaway',
+      ],
+    };
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.1-flash-lite',
+        system_instruction:
+          'You are the Avp100x Narrative Engine paired with Toxicology Archive. Summarize ONLY the measured numbers, flags, and "Could not check" gaps in the JSON payload. NEVER give financial advice, price targets, or use the words buy, sell, safe, scam, bullish, bearish, or go for it.',
+        input: `Produce a strictly grounded JSON breakdown for the Unified Mashup view from this telemetry:\n${JSON.stringify(payload).slice(0, 4500)}`,
+        store: false,
+        response_mime_type: 'application/json',
+        response_format: schema,
+      });
+
+      const rawText = extractInteractionText(
+        interaction as { outputs?: Array<{ type?: string; text?: string }> },
+      ).trim();
+      const parsed = JSON.parse(rawText) as Partial<MashupNarrativeData>;
+
+      return res.json({
+        combinedTakeaway: sanitizeNoAdviceText(
+          String(parsed.combinedTakeaway || fallback.combinedTakeaway),
+        ).slice(0, 260),
+        narrativeSummary: sanitizeNoAdviceText(
+          String(parsed.narrativeSummary || fallback.narrativeSummary),
+        ).slice(0, 500),
+        plainEnglishContext: sanitizeNoAdviceText(
+          String(parsed.plainEnglishContext || fallback.plainEnglishContext),
+        ).slice(0, 500),
+        agentFindings: Array.isArray(parsed.agentFindings) && parsed.agentFindings.length > 0
+          ? parsed.agentFindings
+              .slice(0, 4)
+              .map((s) => sanitizeNoAdviceText(String(s)).slice(0, 200))
+          : fallback.agentFindings,
+        builderTakeaway: sanitizeNoAdviceText(
+          String(parsed.builderTakeaway || fallback.builderTakeaway),
+        ).slice(0, 280),
+        source: 'gemini',
+        generatedAt: Date.now(),
+      } satisfies MashupNarrativeData);
+    } catch (err) {
+      console.warn('[Lab Mashup Narrative] Gemini Interactions call failed, using deterministic fallback:', err);
+      return res.json(fallback);
+    }
+  });
+
+  // Admin Daily X Post Studio Regeneration (3 context-aware slots for @toxicologyavp or @Avp100x)
+  router.post('/admin-x-posts/regenerate', scanRateLimiter.middleware(), async (req, res) => {
+    const {
+      profile = 'toxicology',
+      date = new Date().toISOString().slice(0, 10),
+      voice = 'Clinical Investigator',
+      recentTargets = [],
+    } = req.body ?? {};
+
+    const cleanProfile: 'toxicology' | 'avp' = profile === 'avp' ? 'avp' : 'toxicology';
+    const handle = cleanProfile === 'avp' ? '@Avp100x' : '@toxicologyavp';
+    const safeDate = String(date).slice(0, 16);
+    const safeVoice = String(voice).slice(0, 48);
+    const targetsList = Array.isArray(recentTargets)
+      ? recentTargets.slice(0, 4).map((t) => String(t).slice(0, 64))
+      : [];
+
+    const fallbackSlots =
+      cleanProfile === 'toxicology'
+        ? [
+            {
+              slotIndex: 0,
+              slotTime: '09:00 UTC',
+              focusTopic: 'Contract Forensics',
+              copy: `Paste before you trust (${safeDate}). Before touching any Solana launch, check 3 hard rails:\n1) Mint authority revoked?\n2) Freeze authority null?\n3) LP lock verified on-chain?\n\nUnverified = Could Not Check. Never guess.\n\n@toxicologyavp`,
+              cardHeadline: 'Mint + Freeze Authority Check First',
+              cardMetricLabel: 'FORENSIC RULE',
+              cardMetricValue: '3 CHECKS',
+              cardTakeaway: 'Missing authority proofs stay marked Could Not Check.',
+            },
+            {
+              slotIndex: 1,
+              slotTime: '14:30 UTC',
+              focusTopic: 'Toxic Supply & Bundling',
+              copy: `High 24h volume with thin pool liquidity hides exit traps fast. Watch Top-10 holder share and linked Bubblemaps clusters before reading any chart hype.\n\nReal telemetry over marketing narratives.\n\n@toxicologyavp`,
+              cardHeadline: 'Spot Bundled Supply Before Exit Liquidity',
+              cardMetricLabel: 'CLUSTER GATE',
+              cardMetricValue: 'TOP 10 %',
+              cardTakeaway: 'Pair DexScreener depth with cluster & RugCheck telemetry.',
+            },
+            {
+              slotIndex: 2,
+              slotTime: '20:00 UTC',
+              focusTopic: 'Could Not Check Discipline',
+              copy: `Most scanners guess when an RPC times out. @toxicologyavp marks missing Bubblemaps, holder counts, or social proofs as "Could Not Check".\n\nAbstention beats false confidence every single cycle.`,
+              cardHeadline: 'Abstention Beats False Confidence',
+              cardMetricLabel: 'HONEST POLICY',
+              cardMetricValue: 'UNVERIFIED',
+              cardTakeaway: 'Zero fabricated scores when upstream APIs abstain.',
+            },
+          ]
+        : [
+            {
+              slotIndex: 0,
+              slotTime: '09:00 UTC',
+              focusTopic: 'AI Agents & Evidence',
+              copy: `Rule #1 for Web3 AI agents (${safeDate}): never let an LLM invent contract safety scores.\n\nRun deterministic RugCheck + GoPlus checks first, then feed measured facts to the narrative engine.\n\n@Avp100x`,
+              cardHeadline: 'Deterministic Checks Before AI Synthesis',
+              cardMetricLabel: 'AGENT GUARDRAIL',
+              cardMetricValue: 'FACTS FIRST',
+              cardTakeaway: 'LLMs summarize verified telemetry — they never invent verdicts.',
+            },
+            {
+              slotIndex: 1,
+              slotTime: '14:30 UTC',
+              focusTopic: 'Builder Tooling & Guardrails',
+              copy: `Shipping an AI copilot without API key boundaries and rate-limited server proxies breaks in production on day one.\n\nKeep secrets in process.env, validate every input, and expose honest degraded states.\n\n@Avp100x`,
+              cardHeadline: 'Production Builder Spec Discipline',
+              cardMetricLabel: 'ARCHITECTURE',
+              cardMetricValue: 'PROXY SAFE',
+              cardTakeaway: 'Server-side AI routes + circuit breakers prevent cascade failures.',
+            },
+            {
+              slotIndex: 2,
+              slotTime: '20:00 UTC',
+              focusTopic: 'Could Not Check Workflow',
+              copy: `When an AI agent hits missing on-chain telemetry, hallucinating a green check kills user trust.\n\nPair @Avp100x builder workflows with explicit "Could Not Check" states across every pipeline.\n\nBuild for truth, not demos.`,
+              cardHeadline: 'Design AI Workflows To Abstain Cleanly',
+              cardMetricLabel: 'SIGNAL QUALITY',
+              cardMetricValue: 'ZERO SLOP',
+              cardTakeaway: 'Explicit telemetry gaps outperform generic filler output.',
+            },
+          ];
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return res.json({
+        source: 'template',
+        handle,
+        slots: fallbackSlots,
+      });
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const schema = {
+      type: 'object',
+      properties: {
+        slots: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              slotIndex: { type: 'integer' },
+              slotTime: { type: 'string' },
+              focusTopic: { type: 'string' },
+              copy: { type: 'string' },
+              cardHeadline: { type: 'string' },
+              cardMetricLabel: { type: 'string' },
+              cardMetricValue: { type: 'string' },
+              cardTakeaway: { type: 'string' },
+            },
+            required: [
+              'slotIndex',
+              'slotTime',
+              'focusTopic',
+              'copy',
+              'cardHeadline',
+              'cardMetricLabel',
+              'cardMetricValue',
+              'cardTakeaway',
+            ],
+          },
+        },
+      },
+      required: ['slots'],
+    };
+
+    const profileDirective =
+      cleanProfile === 'toxicology'
+        ? 'Account: Toxicology Archive (@toxicologyavp). Focus strictly on evidence-first memecoin forensics: contract authorities, LP locks, toxic supply clusters, and honest "Could Not Check" abstention.'
+        : 'Account: Avp100x (@Avp100x). Focus strictly on AI agents, builder tooling, narrative engineering, deterministic+LLM pipelines, and honest "Could Not Check" engineering discipline.';
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.1-flash-lite',
+        system_instruction: `${profileDirective} Never give financial advice or price predictions. Keep each X post crisp, authentic, under 265 characters, and end or tag with ${handle}. Never mention @ToxicologyLab or lowercase @avp100x.`,
+        input: `Generate 3 distinct daily X posts for date ${safeDate} in voice "${safeVoice}". Slots: 09:00 UTC, 14:30 UTC, 20:00 UTC.${targetsList.length > 0 ? ` Recent scanned tickers/targets in lab: ${targetsList.join(', ')}.` : ''}`,
+        store: false,
+        response_mime_type: 'application/json',
+        response_format: schema,
+      });
+
+      const rawText = extractInteractionText(
+        interaction as { outputs?: Array<{ type?: string; text?: string }> },
+      ).trim();
+      const parsed = JSON.parse(rawText) as {
+        slots?: Array<Record<string, unknown>>;
+      };
+
+      if (Array.isArray(parsed.slots) && parsed.slots.length === 3) {
+        const sanitized = parsed.slots.map((s, idx) => ({
+          slotIndex: idx as 0 | 1 | 2,
+          slotTime: ['09:00 UTC', '14:30 UTC', '20:00 UTC'][idx],
+          focusTopic: String(s.focusTopic || fallbackSlots[idx].focusTopic).slice(0, 42),
+          copy: sanitizeNoAdviceText(
+            String(s.copy || fallbackSlots[idx].copy)
+              .replace(/@ToxicologyLab/gi, '@toxicologyavp')
+              .replace(/@avp100x/g, '@Avp100x'),
+          ).slice(0, 280),
+          cardHeadline: String(s.cardHeadline || fallbackSlots[idx].cardHeadline).slice(0, 72),
+          cardMetricLabel: String(s.cardMetricLabel || fallbackSlots[idx].cardMetricLabel)
+            .toUpperCase()
+            .slice(0, 28),
+          cardMetricValue: String(s.cardMetricValue || fallbackSlots[idx].cardMetricValue)
+            .toUpperCase()
+            .slice(0, 18),
+          cardTakeaway: sanitizeNoAdviceText(
+            String(s.cardTakeaway || fallbackSlots[idx].cardTakeaway),
+          ).slice(0, 120),
+        }));
+
+        return res.json({
+          source: 'gemini',
+          handle,
+          slots: sanitized,
+        });
+      }
+    } catch (err) {
+      console.warn('[Admin X Posts] Gemini regeneration failed, returning templates:', err);
+    }
+
+    return res.json({
+      source: 'template',
+      handle,
+      slots: fallbackSlots,
     });
   });
 

@@ -1,6 +1,7 @@
 export type InputKind =
   | 'evm_address'
   | 'solana_address'
+  | 'wallet_address'
   | 'x_handle'
   | 'dexscreener_url'
   | 'pumpfun_url'
@@ -118,6 +119,16 @@ export interface LiquidityOhlcSnapshot {
   sourceUrl: string;
 }
 
+export interface BubblemapsClusterSnapshot {
+  checked: boolean;
+  chain: string;
+  decentralizationScore: number | null;
+  topClusterPct: number | null;
+  bundledClustersCount: number | null;
+  mapUrl: string;
+  reason?: string;
+}
+
 export interface Stage3LiquidityData {
   liquidityUsd: number;
   lpLockedOrBurnedPct: number | null;
@@ -130,6 +141,7 @@ export interface Stage3LiquidityData {
   topHolders: { address: string; pct: number; isInsider?: boolean }[];
   extraProviderUsed: string | null;
   liquidityOhlc?: LiquidityOhlcSnapshot | null;
+  bubblemaps?: BubblemapsClusterSnapshot | null;
 }
 
 export interface TxnBucket {
@@ -216,10 +228,35 @@ export interface StageResponse<T> {
   fetchedAt: number;
 }
 
+export interface WalletTokenHolding {
+  mint: string;
+  symbol: string | null;
+  name: string | null;
+  uiAmount: number;
+  decimals: number;
+  priceUsd: number | null;
+  valueUsd: number | null;
+  liquidityUsd: number | null;
+  pairUrl: string | null;
+}
+
+export interface WalletLookupResult {
+  address: string;
+  ok: boolean;
+  isMintAccount?: boolean;
+  solBalance: number | null;
+  tokenCount: number;
+  holdings: WalletTokenHolding[];
+  fetchedAt: number;
+  source: string;
+  error?: string;
+}
+
 export interface ResolveResponse {
   detectedType: InputKind;
   normalizedQuery: string;
   candidates: LabCandidatePair[];
+  walletLookup?: WalletLookupResult | null;
   sourceStatus: SourceStatus;
 }
 
@@ -243,3 +280,36 @@ export interface WatchlistItem {
   prevScannedAt?: string | null;
   rescanCount?: number;
 }
+
+export interface SolanaTickerItem {
+  address: string;
+  symbol: string;
+  name: string;
+  priceUsd: number | null;
+  volume24hUsd: number | null;
+  priceChange24h: number | null;
+  liquidityUsd: number | null;
+  pairCreatedAt: number | null;
+  dexId: string | null;
+  url: string;
+}
+
+export interface SolanaTickerResponse {
+  ok: boolean;
+  items: SolanaTickerItem[];
+  fetchedAt: number;
+  source: string;
+  error?: string;
+}
+
+export interface MashupNarrativeData {
+  combinedTakeaway: string;
+  narrativeSummary: string;
+  plainEnglishContext: string;
+  agentFindings: string[];
+  builderTakeaway: string;
+  source: 'gemini' | 'deterministic';
+  generatedAt: number;
+}
+
+

@@ -20,6 +20,14 @@ export type NavTab =
   | 'partners'
   | 'crossover';
 
+export type UnifiedShellTab =
+  | 'investigate'
+  | 'archive'
+  | 'workspace'
+  | 'method'
+  | 'releases'
+  | 'admin';
+
 export type CrossoverSide = 'toxicology' | 'avp';
 
 export type AvpHubTab = 'playbooks' | 'prompt-lab' | 'whats-new';
