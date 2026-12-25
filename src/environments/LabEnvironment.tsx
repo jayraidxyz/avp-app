@@ -26,6 +26,8 @@ import { useEnvironment } from '../context/EnvironmentContext';
 import { useCloudVault } from '../context/CloudVaultContext';
 import { CrownIcon } from '../components/ui/CrownIcon';
 import { ActionButton } from '../components/ui/ActionButton';
+import { EnvironmentQuickSwitcher } from '../components/EnvironmentQuickSwitcher';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { HomePage } from '../pages/HomePage';
 import { ArchivePage } from '../pages/ArchivePage';
 import { ThreeStepPage } from '../pages/ThreeStepPage';
@@ -309,14 +311,15 @@ export const LabEnvironment: React.FC<LabEnvironmentProps> = ({
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={() => switchEnvironment('avp', { reason: undefined })}
-              className="min-h-[34px] px-3.5 rounded-full bg-[#E06C47] hover:bg-[#ea7d5a] text-[#09090B] font-jakarta font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Return to AVP100x</span>
-            </button>
+            <PWAInstallButton compact />
+            <EnvironmentQuickSwitcher
+              active="lab"
+              compact
+              onSwitch={(target) => {
+                if (target === 'landing') switchEnvironment('landing');
+                else if (target === 'avp') switchEnvironment('avp', { reason: undefined });
+              }}
+            />
           </div>
         </div>
       </div>

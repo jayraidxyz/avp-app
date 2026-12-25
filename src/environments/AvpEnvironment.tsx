@@ -12,9 +12,11 @@ import {
   FlaskConical,
   History,
   Loader2,
+  Moon,
   Send,
   ShieldAlert,
   Sparkles,
+  Sun,
   Terminal,
   Trash2,
   Wand2,
@@ -23,6 +25,8 @@ import {
 import { useEnvironment } from '../context/EnvironmentContext';
 import { useCloudVault } from '../context/CloudVaultContext';
 import { CrownIcon } from '../components/ui/CrownIcon';
+import { EnvironmentQuickSwitcher } from '../components/EnvironmentQuickSwitcher';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import type { AvpSection, NavTab, PromptModel, ViewingMode } from '../types';
 
 interface AvpEnvironmentProps {
@@ -155,6 +159,26 @@ export const AvpEnvironment: React.FC<AvpEnvironmentProps> = ({ onOpenGuide }) =
     }
   });
   const [brandKitFailed, setBrandKitFailed] = useState(false);
+  const [avpTheme, setAvpTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return window.localStorage.getItem('avp100x_theme_v1') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const isLight = avpTheme === 'light';
+
+  const toggleAvpTheme = () => {
+    setAvpTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        window.localStorage.setItem('avp100x_theme_v1', next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const latestScan = scans[0] ?? null;
 
@@ -265,7 +289,11 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
   };
 
   return (
-    <div className="min-h-screen bg-[#0A0A0B] text-white font-dm flex flex-col">
+    <div
+      className={`min-h-screen bg-[#0A0A0B] text-white font-dm flex flex-col transition-colors duration-200 ${
+        isLight ? 'avp-light' : ''
+      }`}
+    >
       {/* AVP Dedicated Top Navigation Header (Clean 3-Zone Contract) */}
       <header className="sticky top-0 z-40 h-16 bg-[#0A0A0B]/95 border-b border-white/10">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
@@ -304,8 +332,22 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
             })}
           </nav>
 
-          {/* Zone 3: Single Controlled Lab Sandbox Transition Action */}
+          {/* Zone 3: Theme Toggle, Install CTA & Controlled Lab Sandbox Action */}
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact light={isLight} />
+            <button
+              type="button"
+              onClick={toggleAvpTheme}
+              aria-label={isLight ? 'Switch AVP100x to dark mode' : 'Switch AVP100x to light mode'}
+              title={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
+              className="min-h-[40px] min-w-[40px] rounded-full border border-white/15 hover:border-[#E06C47] bg-[#151519] text-[#D4D4D8] hover:text-white inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
+            >
+              {isLight ? (
+                <Moon className="w-4 h-4 text-[#E06C47]" />
+              ) : (
+                <Sun className="w-4 h-4 text-[#E06C47]" />
+              )}
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -316,31 +358,27 @@ ${strictRules ? '- Zero invented telemetry or fabricated metrics; label unknown 
                   labTab: 'lab',
                 })
               }
-              className="min-h-[40px] px-4 rounded-full bg-[#151519] border border-[#E62B2B]/65 hover:bg-[#E62B2B] text-white font-jakarta font-semibold text-xs sm:text-sm whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B]"
+              className="min-h-[40px] px-3 sm:px-4 rounded-full bg-[#151519] border border-[#E62B2B]/65 hover:bg-[#E62B2B] text-white font-jakarta font-semibold text-xs sm:text-sm whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B]"
             >
               <FlaskConical className="w-3.5 h-3.5 text-[#FF554A]" />
-              <span>Open Lab Sandbox</span>
+              <span className="hidden sm:inline">Open Lab Sandbox</span>
+              <span className="sm:hidden">Lab</span>
             </button>
           </div>
         </div>
       </header>
 
       {/* Secondary Environment & Viewing Mode Bar (Below Header) */}
-      <div className="border-b border-white/10 bg-[#0D0D10]">
+      <div className="avp-subbar border-b border-white/10 bg-[#0D0D10]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2.5 text-[#D4D4D8]">
-            <button
-              type="button"
-              onClick={() => switchEnvironment('landing')}
-              className="inline-flex items-center gap-1 text-[#E06C47] hover:underline font-medium min-h-[32px] whitespace-nowrap"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Crossover Home</span>
-            </button>
-            <span aria-hidden="true">/</span>
-            <span className="text-white font-medium">AVP100x Primary Platform</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono-handle text-[#B4B4BE]">/avp100x</span>
+          <div className="flex flex-wrap items-center gap-2.5 text-[#D4D4D8]">
+            <EnvironmentQuickSwitcher
+              active="avp"
+              compact
+              light={isLight}
+              onSwitch={(target) => switchEnvironment(target)}
+            />
+            <span className="hidden sm:inline text-[#B4B4BE] font-mono-handle">/avp100x</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

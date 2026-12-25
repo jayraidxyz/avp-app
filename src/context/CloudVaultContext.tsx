@@ -1,25 +1,43 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  createCloudBenchmarkRun,
   createCloudPromptHistoryEntry,
+  deleteCloudBenchmarkCase,
+  deleteCloudBenchmarkRun,
   deleteCloudPromptHistoryEntry,
   deleteCloudPromptPreset,
   deleteCloudScan,
   deleteCloudWatchlistItem,
+  fetchCloudBenchmarkCases,
+  fetchCloudBenchmarkRuns,
   fetchCloudPromptHistory,
   fetchCloudPromptPresets,
   fetchCloudScans,
   fetchCloudTrackRecord,
   fetchCloudWatchlist,
+  upsertCloudBenchmarkCase,
   upsertCloudPromptPreset,
   upsertCloudScan,
   upsertCloudTrackRecordEntry,
   upsertCloudWatchlistItem,
 } from '../lib/cloudVault';
-import { STORAGE_KEYS, scanResultStore, storage, trackRecordStore } from '../lib/storage';
+import {
+  STORAGE_KEYS,
+  benchmarkRunStore,
+  benchmarkStore,
+  scanResultStore,
+  storage,
+  trackRecordStore,
+} from '../lib/storage';
 import type { PromptHistoryEntry, PromptPreset } from '../types';
 import type { WatchlistItem } from '../types/lab';
-import type { ScanResult, TrackRecordEntry } from '../types/screening';
+import type {
+  BenchmarkCase,
+  BenchmarkRun,
+  ScanResult,
+  TrackRecordEntry,
+} from '../types/screening';
 
 interface CloudVaultContextValue {
   cloudSynced: boolean;
@@ -31,6 +49,8 @@ interface CloudVaultContextValue {
   trackRecord: TrackRecordEntry[];
   promptPresets: PromptPreset[];
   promptHistory: PromptHistoryEntry[];
+  benchmarkCases: BenchmarkCase[];
+  benchmarkRuns: BenchmarkRun[];
   refreshCloudVault: () => void;
   saveScan: (scan: ScanResult) => Promise<void>;
   removeScan: (scanId: string) => Promise<void>;
@@ -43,6 +63,12 @@ interface CloudVaultContextValue {
   recordPromptRun: (entry: Omit<PromptHistoryEntry, 'id' | 'createdAt'>) => Promise<PromptHistoryEntry>;
   removePromptRun: (id: string) => Promise<void>;
   clearPromptHistory: () => Promise<void>;
+  saveBenchmarkCase: (item: BenchmarkCase, isUpdate?: boolean) => Promise<void>;
+  replaceBenchmarkCases: (items: BenchmarkCase[]) => Promise<void>;
+  removeBenchmarkCase: (id: string) => Promise<void>;
+  clearBenchmarkCases: () => Promise<void>;
+  saveBenchmarkRun: (run: BenchmarkRun) => Promise<void>;
+  removeBenchmarkRun: (id: string) => Promise<void>;
 }
 
 const CloudVaultContext = createContext<CloudVaultContextValue | null>(null);
@@ -90,6 +116,12 @@ export const CloudVaultProvider: React.FC<CloudVaultProviderProps> = ({
   const [promptHistory, setPromptHistory] = useState<PromptHistoryEntry[]>(() =>
     storage.list<PromptHistoryEntry>(STORAGE_KEYS.PROMPT_HISTORY),
   );
+  const [benchmarkCases, setBenchmarkCases] = useState<BenchmarkCase[]>(() =>
+    benchmarkStore.list(),
+  );
+  const [benchmarkRuns, setBenchmarkRuns] = useState<BenchmarkRun[]>(() =>
+    benchmarkRunStore.list(),
+  );
 
   const cloudSynced = Boolean(uid && profileReady);
 
@@ -119,52 +151,82 @@ export const CloudVaultProvider: React.FC<CloudVaultProviderProps> = ({
       fetchCloudTrackRecord(uid),
       fetchCloudPromptPresets(uid),
       fetchCloudPromptHistory(uid),
+      fetchCloudBenchmarkCases(uid),
+      fetchCloudBenchmarkRuns(uid),
     ])
-      .then(([cloudScans, cloudWatchlist, cloudRecord, cloudPresets, cloudHist]) => {
-        if (cancelled) return;
-
-        const mergedScans = mergeById(cloudScans, scanResultStore.list(), (s) => s.id, 100);
-        setScans(mergedScans);
-        storage.set(STORAGE_KEYS.SCAN_RESULTS, mergedScans);
-
-        const mergedWatchlist = mergeById(
+      .then(
+        ([
+          cloudScans,
           cloudWatchlist,
-          storage.list<WatchlistItem>(STORAGE_KEYS.WATCHLIST),
-          (w) => w.key,
-          30,
-        );
-        setWatchlist(mergedWatchlist);
-        storage.set(STORAGE_KEYS.WATCHLIST, mergedWatchlist);
-
-        const mergedRecord = mergeById(
           cloudRecord,
-          trackRecordStore.list(),
-          (e) => e.scanId,
-          250,
-        );
-        setTrackRecord(mergedRecord);
-        trackRecordStore.saveAll(mergedRecord);
-
-        const mergedPresets = mergeById(
           cloudPresets,
-          storage.list<PromptPreset>(STORAGE_KEYS.PROMPT_PRESETS),
-          (p) => p.id,
-          40,
-        );
-        setPromptPresets(mergedPresets);
-        storage.set(STORAGE_KEYS.PROMPT_PRESETS, mergedPresets);
-
-        const mergedHistory = mergeById(
           cloudHist,
-          storage.list<PromptHistoryEntry>(STORAGE_KEYS.PROMPT_HISTORY),
-          (h) => h.id,
-          30,
-        );
-        setPromptHistory(mergedHistory);
-        storage.set(STORAGE_KEYS.PROMPT_HISTORY, mergedHistory);
+          cloudBenchCases,
+          cloudBenchRuns,
+        ]) => {
+          if (cancelled) return;
 
-        setLastSyncedAt(Date.now());
-      })
+          const mergedScans = mergeById(cloudScans, scanResultStore.list(), (s) => s.id, 100);
+          setScans(mergedScans);
+          storage.set(STORAGE_KEYS.SCAN_RESULTS, mergedScans);
+
+          const mergedWatchlist = mergeById(
+            cloudWatchlist,
+            storage.list<WatchlistItem>(STORAGE_KEYS.WATCHLIST),
+            (w) => w.key,
+            30,
+          );
+          setWatchlist(mergedWatchlist);
+          storage.set(STORAGE_KEYS.WATCHLIST, mergedWatchlist);
+
+          const mergedRecord = mergeById(
+            cloudRecord,
+            trackRecordStore.list(),
+            (e) => e.scanId,
+            250,
+          );
+          setTrackRecord(mergedRecord);
+          trackRecordStore.saveAll(mergedRecord);
+
+          const mergedPresets = mergeById(
+            cloudPresets,
+            storage.list<PromptPreset>(STORAGE_KEYS.PROMPT_PRESETS),
+            (p) => p.id,
+            40,
+          );
+          setPromptPresets(mergedPresets);
+          storage.set(STORAGE_KEYS.PROMPT_PRESETS, mergedPresets);
+
+          const mergedHistory = mergeById(
+            cloudHist,
+            storage.list<PromptHistoryEntry>(STORAGE_KEYS.PROMPT_HISTORY),
+            (h) => h.id,
+            30,
+          );
+          setPromptHistory(mergedHistory);
+          storage.set(STORAGE_KEYS.PROMPT_HISTORY, mergedHistory);
+
+          const mergedBenchCases = mergeById(
+            cloudBenchCases,
+            benchmarkStore.list(),
+            (c) => c.id,
+            100,
+          );
+          setBenchmarkCases(mergedBenchCases);
+          benchmarkStore.saveAll(mergedBenchCases);
+
+          const mergedBenchRuns = mergeById(
+            cloudBenchRuns,
+            benchmarkRunStore.list(),
+            (r) => r.id,
+            40,
+          );
+          setBenchmarkRuns(mergedBenchRuns);
+          storage.set(STORAGE_KEYS.BENCHMARK_RUNS, mergedBenchRuns);
+
+          setLastSyncedAt(Date.now());
+        },
+      )
       .catch(() => {
         if (!cancelled) {
           setCloudError('Cloud sync unavailable — showing local browser vault.');
@@ -363,6 +425,106 @@ export const CloudVaultProvider: React.FC<CloudVaultProviderProps> = ({
     }
   }, [uid, profileReady]);
 
+  const saveBenchmarkCase = useCallback(
+    async (item: BenchmarkCase, isUpdate = false) => {
+      const existing = benchmarkStore.list();
+      const existsAlready = isUpdate || existing.some((c) => c.id === item.id);
+      const next = existsAlready
+        ? existing.map((c) => (c.id === item.id ? item : c))
+        : [item, ...existing];
+      setBenchmarkCases(next);
+      benchmarkStore.saveAll(next);
+      if (uid && profileReady) {
+        try {
+          await upsertCloudBenchmarkCase(uid, item, existsAlready);
+          setLastSyncedAt(Date.now());
+          setCloudError(null);
+        } catch {
+          setCloudError('Benchmark case saved locally; cloud sync failed.');
+        }
+      }
+    },
+    [uid, profileReady],
+  );
+
+  const replaceBenchmarkCases = useCallback(
+    async (items: BenchmarkCase[]) => {
+      const prevIds = new Set(benchmarkStore.list().map((c) => c.id));
+      setBenchmarkCases(items);
+      benchmarkStore.saveAll(items);
+      if (uid && profileReady) {
+        const res = await Promise.allSettled(
+          items.map((item) => upsertCloudBenchmarkCase(uid, item, prevIds.has(item.id))),
+        );
+        if (res.some((r) => r.status === 'rejected')) {
+          setCloudError('Some benchmark cases saved locally only; cloud sync will retry.');
+        } else {
+          setLastSyncedAt(Date.now());
+          setCloudError(null);
+        }
+      }
+    },
+    [uid, profileReady],
+  );
+
+  const removeBenchmarkCase = useCallback(
+    async (id: string) => {
+      const next = benchmarkStore.list().filter((c) => c.id !== id);
+      setBenchmarkCases(next);
+      benchmarkStore.saveAll(next);
+      if (uid && profileReady) {
+        try {
+          await deleteCloudBenchmarkCase(uid, id);
+        } catch {
+          setCloudError('Removed locally; unable to delete benchmark case in cloud.');
+        }
+      }
+    },
+    [uid, profileReady],
+  );
+
+  const clearBenchmarkCases = useCallback(async () => {
+    const existing = benchmarkStore.list();
+    setBenchmarkCases([]);
+    benchmarkStore.clear();
+    if (uid && profileReady) {
+      await Promise.allSettled(existing.map((c) => deleteCloudBenchmarkCase(uid, c.id)));
+    }
+  }, [uid, profileReady]);
+
+  const saveBenchmarkRun = useCallback(
+    async (run: BenchmarkRun) => {
+      const next = benchmarkRunStore.append(run);
+      setBenchmarkRuns(next);
+      if (uid && profileReady) {
+        try {
+          await createCloudBenchmarkRun(uid, run);
+          setLastSyncedAt(Date.now());
+          setCloudError(null);
+        } catch {
+          setCloudError('Benchmark run saved locally; cloud sync failed.');
+        }
+      }
+    },
+    [uid, profileReady],
+  );
+
+  const removeBenchmarkRun = useCallback(
+    async (id: string) => {
+      const next = benchmarkRunStore.list().filter((r) => r.id !== id);
+      setBenchmarkRuns(next);
+      storage.set(STORAGE_KEYS.BENCHMARK_RUNS, next);
+      if (uid && profileReady) {
+        try {
+          await deleteCloudBenchmarkRun(uid, id);
+        } catch {
+          setCloudError('Removed locally; unable to delete benchmark run in cloud.');
+        }
+      }
+    },
+    [uid, profileReady],
+  );
+
   return (
     <CloudVaultContext.Provider
       value={{
@@ -375,6 +537,8 @@ export const CloudVaultProvider: React.FC<CloudVaultProviderProps> = ({
         trackRecord,
         promptPresets,
         promptHistory,
+        benchmarkCases,
+        benchmarkRuns,
         refreshCloudVault,
         saveScan,
         removeScan,
@@ -387,6 +551,12 @@ export const CloudVaultProvider: React.FC<CloudVaultProviderProps> = ({
         recordPromptRun,
         removePromptRun,
         clearPromptHistory,
+        saveBenchmarkCase,
+        replaceBenchmarkCases,
+        removeBenchmarkCase,
+        clearBenchmarkCases,
+        saveBenchmarkRun,
+        removeBenchmarkRun,
       }}
     >
       {children}

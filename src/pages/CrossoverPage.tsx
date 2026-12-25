@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AnimatePresence,
   motion,
@@ -9,9 +9,12 @@ import {
   ArrowLeft,
   ArrowRight,
   BookMarked,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   MoveHorizontal,
   Play,
+  RotateCcw,
   Sparkles,
   Terminal,
   Wand2,
@@ -19,6 +22,8 @@ import {
 } from 'lucide-react';
 import { CrownIcon } from '../components/ui/CrownIcon';
 import { CrossoverScene } from '../components/CrossoverScene';
+import { EnvironmentQuickSwitcher } from '../components/EnvironmentQuickSwitcher';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import type { AvpHubTab, CrossoverSide } from '../types';
 
 export interface CrossoverPageProps {
@@ -77,6 +82,40 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
   const [isDesktopWidth, setIsDesktopWidth] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true,
   );
+  const [previewPhase, setPreviewPhase] = useState<'idle' | 'peek' | 'rebound'>('idle');
+  const [previewRunNonce, setPreviewRunNonce] = useState(0);
+  const [pressedKey, setPressedKey] = useState<'left' | 'right' | null>(null);
+  const previewTimersRef = useRef<number[]>([]);
+
+  const cancelPreview = useCallback(() => {
+    for (const id of previewTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    previewTimersRef.current = [];
+    setPreviewPhase('idle');
+  }, []);
+
+  const triggerSwipePreview = useCallback(() => {
+    if (prefersReducedMotion) return;
+    cancelPreview();
+    setPreviewRunNonce((n) => n + 1);
+    const tPeek = window.setTimeout(() => setPreviewPhase('peek'), 60);
+    const tRebound = window.setTimeout(() => setPreviewPhase('rebound'), 880);
+    const tEnd = window.setTimeout(() => setPreviewPhase('idle'), 1320);
+    previewTimersRef.current = [tPeek, tRebound, tEnd];
+  }, [prefersReducedMotion, cancelPreview]);
+
+  // Play the swipe preview automatically shortly after opening Crossover
+  useEffect(() => {
+    if (prefersReducedMotion) return;
+    const startTimer = window.setTimeout(() => {
+      triggerSwipePreview();
+    }, 480);
+    return () => {
+      window.clearTimeout(startTimer);
+      cancelPreview();
+    };
+  }, [prefersReducedMotion, triggerSwipePreview, cancelPreview]);
 
   const dismissSwipeHint = useCallback(() => {
     setShowSwipeHint(false);
@@ -86,6 +125,17 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
       // Ignore storage errors
     }
   }, []);
+
+  const replaySwipeHint = useCallback(() => {
+    setShowSwipeHint(true);
+    try {
+      window.localStorage.removeItem(SWIPE_HINT_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    // Reset to Toxicology briefly if needed or peek toward the opposite card
+    triggerSwipePreview();
+  }, [triggerSwipePreview]);
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 640px)');
@@ -97,6 +147,7 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
 
   const switchSide = useCallback(
     (nextSide: CrossoverSide) => {
+      cancelPreview();
       dismissSwipeHint();
       setActiveSide((prev) => {
         if (prev === nextSide) return prev;
@@ -107,7 +158,7 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
         return nextSide;
       });
     },
-    [prefersReducedMotion, dismissSwipeHint],
+    [prefersReducedMotion, dismissSwipeHint, cancelPreview],
   );
 
   // Clear radial flash overlay cleanly after fade duration
@@ -116,6 +167,13 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
     const timer = window.setTimeout(() => setFlashState(null), 740);
     return () => window.clearTimeout(timer);
   }, [flashState]);
+
+  // Reset tactile arrow-key highlight
+  useEffect(() => {
+    if (!pressedKey) return;
+    const timer = window.setTimeout(() => setPressedKey(null), 260);
+    return () => window.clearTimeout(timer);
+  }, [pressedKey]);
 
   // Arrow-key slide navigation
   useEffect(() => {
@@ -132,9 +190,11 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
       }
       if (event.key === 'ArrowRight') {
         event.preventDefault();
+        setPressedKey('right');
         switchSide('avp');
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
+        setPressedKey('left');
         switchSide('toxicology');
       }
     };
@@ -161,6 +221,22 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
   const activeTransition = prefersReducedMotion ? { duration: 0 } : CARD_SPRING;
   const isToxActive = activeSide === 'toxicology';
   const isAvpActive = activeSide === 'avp';
+  const isPeeking = previewPhase === 'peek';
+  const isRebounding = previewPhase === 'rebound';
+  const isPreviewActive = previewPhase !== 'idle';
+
+  // Preview peek direction pulls the inactive card briefly forward to reveal it
+  const peekDir = isToxActive ? -1 : 1; // -1 nudges deck left to peek right (AVP) card
+  const activePeekX = isPeeking
+    ? peekDir * (isDesktopWidth ? 86 : 34)
+    : isRebounding
+      ? -peekDir * (isDesktopWidth ? 18 : 8)
+      : 0;
+  const inactivePeekShift = isPeeking
+    ? peekDir * (isDesktopWidth ? 96 : 18)
+    : isRebounding
+      ? -peekDir * (isDesktopWidth ? 16 : 4)
+      : 0;
 
   const stageContent = (
     <section
@@ -229,6 +305,7 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
             drag="x"
             dragSnapToOrigin
             dragElastic={0.18}
+            onDragStart={cancelPreview}
             onDragEnd={handleStageDragEnd}
             style={{ perspective: 1400 }}
             className="relative w-full h-[560px] sm:h-[580px] flex items-center justify-center touch-pan-y cursor-grab active:cursor-grabbing"
@@ -245,18 +322,38 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
               onKeyDown={(e) => handleCardKeyDown('toxicology', e)}
               initial={false}
               animate={{
-                x: isToxActive ? 0 : -sideSpread,
-                scale: isToxActive ? 1 : 0.86,
-                rotateY: isToxActive ? 0 : 16,
-                opacity: isToxActive ? 1 : 0.45,
+                x: isToxActive ? activePeekX : -sideSpread + inactivePeekShift,
+                scale: isToxActive
+                  ? isPeeking
+                    ? 0.96
+                    : 1
+                  : isPeeking
+                    ? 0.92
+                    : 0.86,
+                rotateY: isToxActive
+                  ? isPeeking
+                    ? 6 * -peekDir
+                    : 0
+                  : isPeeking
+                    ? 8
+                    : 16,
+                opacity: isToxActive
+                  ? isPeeking
+                    ? 0.92
+                    : 1
+                  : isPeeking
+                    ? 0.82
+                    : 0.45,
                 zIndex: isToxActive ? 20 : 10,
               }}
               transition={activeTransition}
               style={{ transformStyle: 'preserve-3d' }}
-              className={`absolute w-[min(88vw,500px)] rounded-[28px] bg-black/70 backdrop-blur-xl border border-[#E62B2B]/40 p-6 sm:p-7 flex flex-col justify-between min-h-[470px] sm:min-h-[485px] select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B] ${
+              className={`absolute w-[min(88vw,500px)] rounded-[28px] bg-black/70 backdrop-blur-xl border p-6 sm:p-7 flex flex-col justify-between min-h-[470px] sm:min-h-[485px] select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B] ${
                 isToxActive
-                  ? 'shadow-[0_0_54px_rgba(230,43,43,0.22)] cursor-default'
-                  : 'shadow-[0_18px_40px_rgba(0,0,0,0.65)] cursor-pointer'
+                  ? 'border-[#E62B2B]/40 shadow-[0_0_54px_rgba(230,43,43,0.22)] cursor-default'
+                  : isPeeking
+                    ? 'border-[#E62B2B]/75 shadow-[0_0_46px_rgba(230,43,43,0.32)] cursor-pointer'
+                    : 'border-[#E62B2B]/40 shadow-[0_18px_40px_rgba(0,0,0,0.65)] cursor-pointer'
               }`}
             >
               <div className="space-y-4">
@@ -336,18 +433,38 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
               onKeyDown={(e) => handleCardKeyDown('avp', e)}
               initial={false}
               animate={{
-                x: isAvpActive ? 0 : sideSpread,
-                scale: isAvpActive ? 1 : 0.86,
-                rotateY: isAvpActive ? 0 : -16,
-                opacity: isAvpActive ? 1 : 0.45,
+                x: isAvpActive ? activePeekX : sideSpread + inactivePeekShift,
+                scale: isAvpActive
+                  ? isPeeking
+                    ? 0.96
+                    : 1
+                  : isPeeking
+                    ? 0.92
+                    : 0.86,
+                rotateY: isAvpActive
+                  ? isPeeking
+                    ? 6 * -peekDir
+                    : 0
+                  : isPeeking
+                    ? -8
+                    : -16,
+                opacity: isAvpActive
+                  ? isPeeking
+                    ? 0.92
+                    : 1
+                  : isPeeking
+                    ? 0.82
+                    : 0.45,
                 zIndex: isAvpActive ? 20 : 10,
               }}
               transition={activeTransition}
               style={{ transformStyle: 'preserve-3d' }}
-              className={`absolute w-[min(88vw,500px)] rounded-[28px] bg-black/70 backdrop-blur-xl border border-[#E06C47]/40 p-6 sm:p-7 flex flex-col justify-between min-h-[470px] sm:min-h-[485px] select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47] ${
+              className={`absolute w-[min(88vw,500px)] rounded-[28px] bg-black/70 backdrop-blur-xl border p-6 sm:p-7 flex flex-col justify-between min-h-[470px] sm:min-h-[485px] select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47] ${
                 isAvpActive
-                  ? 'shadow-[0_0_54px_rgba(224,108,71,0.22)] cursor-default'
-                  : 'shadow-[0_18px_40px_rgba(0,0,0,0.65)] cursor-pointer'
+                  ? 'border-[#E06C47]/40 shadow-[0_0_54px_rgba(224,108,71,0.22)] cursor-default'
+                  : isPeeking
+                    ? 'border-[#E06C47]/75 shadow-[0_0_46px_rgba(224,108,71,0.32)] cursor-pointer'
+                    : 'border-[#E06C47]/40 shadow-[0_18px_40px_rgba(0,0,0,0.65)] cursor-pointer'
               }`}
             >
               <div className="space-y-4">
@@ -432,6 +549,101 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
                 <span className="text-[#E06C47]">AGENT OS</span>
               </div>
             </motion.div>
+
+            {/* Subtle Desktop Edge Navigation Affordances */}
+            <motion.button
+              type="button"
+              onClick={() => switchSide('toxicology')}
+              disabled={isToxActive}
+              aria-label="Show Toxicology Archive card"
+              animate={
+                !prefersReducedMotion && !isToxActive
+                  ? { x: [0, -4, 0], opacity: [0.65, 1, 0.65] }
+                  : { x: 0, opacity: isToxActive ? 0.18 : 0.85 }
+              }
+              transition={
+                !prefersReducedMotion && !isToxActive
+                  ? { duration: 2.2, repeat: Infinity, ease: 'easeInOut' }
+                  : { duration: 0.2 }
+              }
+              className="hidden sm:flex absolute left-2 lg:left-4 z-30 w-11 h-11 rounded-full items-center justify-center bg-black/65 border border-[#E62B2B]/40 hover:border-[#E62B2B] hover:bg-[#E62B2B]/20 text-white backdrop-blur-md transition-colors disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B]"
+            >
+              <ChevronLeft className="w-5 h-5 text-[#FF554A]" />
+            </motion.button>
+
+            <motion.button
+              type="button"
+              onClick={() => switchSide('avp')}
+              disabled={isAvpActive}
+              aria-label="Show Avp100x.ai card"
+              animate={
+                !prefersReducedMotion && !isAvpActive
+                  ? { x: [0, 4, 0], opacity: [0.65, 1, 0.65] }
+                  : { x: 0, opacity: isAvpActive ? 0.18 : 0.85 }
+              }
+              transition={
+                !prefersReducedMotion && !isAvpActive
+                  ? { duration: 2.2, repeat: Infinity, ease: 'easeInOut' }
+                  : { duration: 0.2 }
+              }
+              className="hidden sm:flex absolute right-2 lg:right-4 z-30 w-11 h-11 rounded-full items-center justify-center bg-black/65 border border-[#E06C47]/40 hover:border-[#E06C47] hover:bg-[#E06C47]/20 text-white backdrop-blur-md transition-colors disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
+            >
+              <ChevronRight className="w-5 h-5 text-[#E06C47]" />
+            </motion.button>
+
+            {/* One-Shot Swipe Gesture Preview Beacon */}
+            <AnimatePresence>
+              {!prefersReducedMotion && isPreviewActive && (
+                <motion.div
+                  key={`swipe-beacon-${previewRunNonce}`}
+                  aria-hidden="true"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: isPeeking ? 1 : 0, y: isPeeking ? 0 : 4 }}
+                  exit={{ opacity: 0, y: 6 }}
+                  transition={{ duration: 0.25, ease: 'easeOut' }}
+                  className="pointer-events-none absolute inset-x-0 bottom-2 z-30 flex flex-col items-center gap-1.5"
+                >
+                  <div className="relative h-11 w-44 rounded-full bg-black/70 border border-white/20 backdrop-blur-md shadow-[0_10px_30px_rgba(0,0,0,0.7)] flex items-center justify-center overflow-hidden">
+                    <motion.span
+                      initial={{ x: peekDir * -44, opacity: 0.2, scaleX: 0.4 }}
+                      animate={{
+                        x: isPeeking ? peekDir * 20 : 0,
+                        opacity: isPeeking ? 0.85 : 0,
+                        scaleX: isPeeking ? 1 : 0.4,
+                      }}
+                      transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                      className={`h-1 w-20 rounded-full ${
+                        peekDir < 0
+                          ? 'bg-gradient-to-l from-[#E06C47]/10 to-[#E06C47]'
+                          : 'bg-gradient-to-r from-[#E62B2B]/10 to-[#E62B2B]'
+                      }`}
+                    />
+                    <motion.span
+                      initial={{ x: peekDir * -52, scale: 0.9 }}
+                      animate={{
+                        x: isPeeking ? peekDir * 52 : isRebounding ? -peekDir * 10 : 0,
+                        scale: isPeeking ? 1.04 : 0.92,
+                      }}
+                      transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+                      className={`absolute w-8 h-8 rounded-full flex items-center justify-center border shadow-lg ${
+                        peekDir < 0
+                          ? 'bg-[#E06C47]/95 border-white/40 text-[#0A0A0B] shadow-[0_0_20px_rgba(224,108,71,0.65)]'
+                          : 'bg-[#E62B2B]/95 border-white/40 text-white shadow-[0_0_20px_rgba(230,43,43,0.65)]'
+                      }`}
+                    >
+                      {peekDir < 0 ? (
+                        <ArrowLeft className="w-4 h-4" />
+                      ) : (
+                        <ArrowRight className="w-4 h-4" />
+                      )}
+                    </motion.span>
+                  </div>
+                  <span className="font-mono-handle text-[10px] tracking-[0.08em] uppercase text-[#E4E4E7] bg-black/70 border border-white/15 px-2.5 py-0.5 rounded-full backdrop-blur-md">
+                    {peekDir < 0 ? 'Swipe left or press →' : 'Swipe right or press ←'}
+                  </span>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </motion.div>
         </div>
 
@@ -482,16 +694,50 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
             </button>
           </div>
 
-          <p className="font-mono-handle text-xs text-[#B3B3B3] text-center flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+          <div className="font-mono-handle text-xs text-[#B3B3B3] text-center flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5">
             <span className="inline-flex items-center gap-1">
               <MoveHorizontal className="w-3.5 h-3.5 text-[#E06C47]" aria-hidden="true" />
               <span>Swipe or drag cards</span>
             </span>
             <span aria-hidden="true" className="text-[#52525B]">·</span>
-            <span>← → arrow keys</span>
+            <span className="inline-flex items-center gap-1">
+              <kbd
+                className={`inline-flex items-center justify-center min-w-[22px] h-[20px] px-1 rounded border text-[11px] leading-none transition-colors ${
+                  pressedKey === 'left'
+                    ? 'bg-[#E62B2B] border-[#FF554A] text-white'
+                    : 'bg-white/10 border-white/20 text-white'
+                }`}
+              >
+                ←
+              </kbd>
+              <kbd
+                className={`inline-flex items-center justify-center min-w-[22px] h-[20px] px-1 rounded border text-[11px] leading-none transition-colors ${
+                  pressedKey === 'right'
+                    ? 'bg-[#E06C47] border-[#F5B099] text-[#0A0A0B]'
+                    : 'bg-white/10 border-white/20 text-white'
+                }`}
+              >
+                →
+              </kbd>
+              <span>keys</span>
+            </span>
             <span aria-hidden="true" className="text-[#52525B]">·</span>
             <span>tap dimmed card</span>
-          </p>
+            {!showSwipeHint && (
+              <>
+                <span aria-hidden="true" className="text-[#52525B]">·</span>
+                <button
+                  type="button"
+                  onClick={replaySwipeHint}
+                  aria-label="Replay intro tip"
+                  className="inline-flex items-center gap-1 text-[#E06C47] hover:text-white underline-offset-2 hover:underline transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47] rounded"
+                >
+                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  <span>Intro tip</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -583,7 +829,40 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
                     Swipe to switch between Toxicology &amp; AVP100x
                   </p>
                   <p className="text-[11px] text-[#D4D4D8] leading-snug">
-                    Drag left/right, tap the dimmed card, or use ← → keys.
+                    Drag left/right, tap the dimmed card, or use{' '}
+                    <span className="inline-flex items-center gap-0.5 whitespace-nowrap align-middle">
+                      <motion.kbd
+                        animate={
+                          prefersReducedMotion
+                            ? undefined
+                            : { borderColor: ['rgba(255,255,255,0.2)', 'rgba(230,43,43,0.9)', 'rgba(255,255,255,0.2)'] }
+                        }
+                        transition={
+                          prefersReducedMotion
+                            ? undefined
+                            : { duration: 2.2, repeat: Infinity, ease: 'easeInOut' }
+                        }
+                        className="inline-flex items-center justify-center min-w-[20px] h-[18px] px-1 rounded bg-white/10 border border-white/20 font-mono-handle text-[10px] text-white"
+                      >
+                        ←
+                      </motion.kbd>
+                      <motion.kbd
+                        animate={
+                          prefersReducedMotion
+                            ? undefined
+                            : { borderColor: ['rgba(255,255,255,0.2)', 'rgba(224,108,71,0.95)', 'rgba(255,255,255,0.2)'] }
+                        }
+                        transition={
+                          prefersReducedMotion
+                            ? undefined
+                            : { duration: 2.2, delay: 1.1, repeat: Infinity, ease: 'easeInOut' }
+                        }
+                        className="inline-flex items-center justify-center min-w-[20px] h-[18px] px-1 rounded bg-white/10 border border-white/20 font-mono-handle text-[10px] text-white"
+                      >
+                        →
+                      </motion.kbd>{' '}
+                      <span>keys.</span>
+                    </span>
                   </p>
                   <div className="flex items-center gap-2 pt-1.5">
                     {onOpenGuide && (
@@ -632,33 +911,48 @@ export const CrossoverPage: React.FC<CrossoverPageProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden md:flex items-center">
+            <EnvironmentQuickSwitcher
+              active="landing"
+              onSwitch={(target) => {
+                if (target === 'lab') onOpenToxicology('lab');
+                else if (target === 'avp') {
+                  if (onEnterAvp) onEnterAvp();
+                  else onSelectTab('playbooks');
+                }
+              }}
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton compact />
+
             {onOpenGuide && (
               <button
                 type="button"
                 onClick={onOpenGuide}
                 aria-label="Open platform guide"
-                className="hidden sm:inline-flex min-h-[40px] px-3 rounded-full border border-white/15 hover:border-white/35 text-xs font-medium text-[#D4D4D8] hover:text-white items-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
+                className="inline-flex min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-3 rounded-full border border-white/15 hover:border-white/35 text-xs font-medium text-[#D4D4D8] hover:text-white items-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06C47]"
               >
                 <Compass className="w-3.5 h-3.5 text-[#E06C47]" />
-                <span>Guide</span>
+                <span className="hidden sm:inline">Guide</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={() => onOpenToxicology('lab')}
-              className="min-h-[40px] px-3.5 rounded-full border border-[#E62B2B]/55 hover:bg-[#E62B2B] text-xs font-heading font-bold text-white whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B]"
+              className="md:hidden min-h-[38px] px-3 rounded-full border border-[#E62B2B]/55 hover:bg-[#E62B2B] text-xs font-heading font-bold text-white whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E62B2B]"
             >
-              Open Lab
+              Lab
             </button>
 
             <button
               type="button"
               onClick={() => (onEnterAvp ? onEnterAvp() : onSelectTab('playbooks'))}
-              className="min-h-[40px] px-3.5 rounded-full bg-[#E06C47] hover:bg-[#ea7d5a] text-xs font-jakarta font-semibold text-[#0A0A0B] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="md:hidden min-h-[38px] px-3 rounded-full bg-[#E06C47] hover:bg-[#ea7d5a] text-xs font-jakarta font-semibold text-[#0A0A0B] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
-              AVP100x
+              AVP
             </button>
           </div>
         </div>

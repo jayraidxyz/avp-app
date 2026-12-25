@@ -31,6 +31,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'sulaimanabduljalal@gmail.com';
+    }
+
     function isValidTriVerdict(v) {
       return v in ['SAFE_LOOKING', 'TOXIC', 'UNVERIFIED'];
     }
@@ -201,6 +205,161 @@ service cloud.firestore {
         && data.response is string && data.response.size() <= 12000
         && isValidPromptModel(data.model)
         && data.createdAt is timestamp;
+    }
+
+    function isValidBenchmarkCase(data, userId, caseId) {
+      return data.keys().hasAll([
+          'userId', 'caseId', 'label', 'contractOrHandle', 'expectedLabel', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'caseId', 'label', 'contractOrHandle', 'expectedLabel', 'notes',
+          'lastResult', 'correct', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.caseId is string && data.caseId == caseId && isValidId(data.caseId)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.contractOrHandle is string && data.contractOrHandle.size() >= 1 && data.contractOrHandle.size() <= 200
+        && data.expectedLabel in ['RUG', 'LEGIT']
+        && data.notes is string && data.notes.size() <= 400
+        && (!('lastResult' in data) || data.lastResult == null || (
+          data.lastResult is map
+          && data.lastResult.keys().hasAll(['id', 'input', 'chain', 'scannedAt', 'rulesVersion', 'verdict', 'score', 'stages'])
+          && data.lastResult.keys().hasOnly(['id', 'input', 'chain', 'scannedAt', 'rulesVersion', 'verdict', 'score', 'stages'])
+          && isValidTriVerdict(data.lastResult.verdict)
+          && (data.lastResult.score == null || (data.lastResult.score is number && data.lastResult.score >= 0 && data.lastResult.score <= 100))
+          && data.lastResult.stages is list && data.lastResult.stages.size() <= 5
+        ))
+        && (!('correct' in data) || data.correct == null || data.correct is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBenchmarkRun(data, userId, runId) {
+      return data.keys().hasAll([
+          'userId', 'runId', 'name', 'runCreatedAt', 'rulesVersion', 'casesHash',
+          'caseCount', 'metrics', 'results', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'runId', 'name', 'runCreatedAt', 'rulesVersion', 'casesHash',
+          'caseCount', 'metrics', 'results', 'createdAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.runId is string && data.runId == runId && isValidId(data.runId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.runCreatedAt is string && data.runCreatedAt.size() >= 1 && data.runCreatedAt.size() <= 64
+        && data.rulesVersion is string && data.rulesVersion.size() >= 1 && data.rulesVersion.size() <= 24
+        && data.casesHash is string && data.casesHash.size() >= 1 && data.casesHash.size() <= 128
+        && data.caseCount is number && data.caseCount >= 1 && data.caseCount <= 200
+        && data.metrics is map && data.metrics.keys().hasAll([
+          'totalCases', 'evaluatedCount', 'abstainedCount', 'tp', 'fn', 'fp', 'tn', 'rugAbstained', 'legitAbstained'
+        ])
+        && data.results is list && data.results.size() <= 100
+        && (data.results.size() == 0 || data.results[0] is map)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLabReport(data, reportId) {
+      return data.keys().hasAll([
+          'reportId', 'authorId', 'lane', 'targetInput', 'normalizedTarget',
+          'subjectName', 'subjectSymbol', 'riskLevel', 'riskReason', 'headline',
+          'plainSummary', 'verdictProvider', 'findings', 'verified', 'claimed',
+          'unknown', 'sources', 'reportCreatedAt', 'disclaimer', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'reportId', 'authorId', 'lane', 'targetInput', 'normalizedTarget',
+          'subjectName', 'subjectSymbol', 'riskLevel', 'riskReason', 'headline',
+          'plainSummary', 'verdictProvider', 'findings', 'verified', 'claimed',
+          'unknown', 'sources', 'parentReportId', 'reportCreatedAt', 'disclaimer',
+          'payloadJson', 'createdAt'
+        ])
+        && data.reportId is string && data.reportId == reportId && isValidId(data.reportId)
+        && data.authorId is string && data.authorId == request.auth.uid && isValidId(data.authorId)
+        && data.lane in ['token', 'repo']
+        && data.targetInput is string && data.targetInput.size() >= 1 && data.targetInput.size() <= 300
+        && data.normalizedTarget is string && data.normalizedTarget.size() >= 1 && data.normalizedTarget.size() <= 300
+        && data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 120
+        && data.subjectSymbol is string && data.subjectSymbol.size() >= 1 && data.subjectSymbol.size() <= 32
+        && data.riskLevel in ['High', 'Elevated', 'No major flags found', 'Incomplete']
+        && data.riskReason is string && data.riskReason.size() <= 600
+        && data.headline is string && data.headline.size() >= 1 && data.headline.size() <= 160
+        && data.plainSummary is string && data.plainSummary.size() <= 1200
+        && data.verdictProvider in ['gemini', 'deterministic']
+        && data.findings is list && data.findings.size() <= 40
+        && (data.findings.size() == 0 || data.findings[0] is map)
+        && data.verified is list && data.verified.size() <= 40
+        && (data.verified.size() == 0 || data.verified[0] is map)
+        && data.claimed is list && data.claimed.size() <= 40
+        && (data.claimed.size() == 0 || data.claimed[0] is map)
+        && data.unknown is list && data.unknown.size() <= 40
+        && (data.unknown.size() == 0 || data.unknown[0] is map)
+        && data.sources is list && data.sources.size() <= 20
+        && (data.sources.size() == 0 || data.sources[0] is map)
+        && (!('parentReportId' in data) || data.parentReportId == null || (data.parentReportId is string && data.parentReportId.size() <= 128))
+        && data.reportCreatedAt is string && data.reportCreatedAt.size() >= 1 && data.reportCreatedAt.size() <= 64
+        && data.disclaimer is string && data.disclaimer.size() <= 80
+        && (!('payloadJson' in data) || (data.payloadJson is string && data.payloadJson.size() <= 120000))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLabRevision(data, reportId, revisionId) {
+      return data.keys().hasAll([
+          'revisionId', 'reportId', 'authorId', 'type', 'note',
+          'authorLabel', 'revisionCreatedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'revisionId', 'reportId', 'authorId', 'type', 'note',
+          'authorLabel', 'rescanReportId', 'revisionCreatedAt', 'createdAt'
+        ])
+        && data.revisionId is string && data.revisionId == revisionId && isValidId(data.revisionId)
+        && data.reportId is string && data.reportId == reportId && isValidId(data.reportId)
+        && data.authorId is string && data.authorId == request.auth.uid && isValidId(data.authorId)
+        && data.type in ['correction', 'rescan']
+        && data.note is string && data.note.size() >= 5 && data.note.size() <= 600
+        && data.authorLabel is string && data.authorLabel.size() >= 1 && data.authorLabel.size() <= 60
+        && (!('rescanReportId' in data) || data.rescanReportId == null || (data.rescanReportId is string && data.rescanReportId.size() <= 128))
+        && data.revisionCreatedAt is string && data.revisionCreatedAt.size() >= 1 && data.revisionCreatedAt.size() <= 64
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminBrandProfile(data, profileId) {
+      return data.keys().hasAll([
+          'profileId', 'displayName', 'handle', 'tagline',
+          'voiceNotes', 'accentHex', 'ctaUrlHint', 'updatedAtIso', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'profileId', 'displayName', 'handle', 'tagline',
+          'voiceNotes', 'accentHex', 'ctaUrlHint', 'updatedAtIso', 'updatedAt'
+        ])
+        && profileId in ['toxicology', 'avp100x']
+        && data.profileId == profileId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 40
+        && data.tagline is string && data.tagline.size() <= 120
+        && data.voiceNotes is string && data.voiceNotes.size() <= 400
+        && data.accentHex is string && data.accentHex.size() <= 16
+        && data.ctaUrlHint is string && data.ctaUrlHint.size() <= 80
+        && data.updatedAtIso is string && data.updatedAtIso.size() >= 1 && data.updatedAtIso.size() <= 64
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminDailyPostBatch(data, batchId) {
+      return data.keys().hasAll([
+          'batchId', 'profileId', 'dateKey', 'variation', 'provider',
+          'posts', 'generatedAt', 'updatedAtIso', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'batchId', 'profileId', 'dateKey', 'variation', 'provider',
+          'posts', 'generatedAt', 'updatedAtIso', 'updatedAt'
+        ])
+        && data.batchId is string && data.batchId == batchId && isValidId(data.batchId)
+        && data.profileId in ['toxicology', 'avp100x']
+        && data.dateKey is string && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.variation is number && data.variation >= 0 && data.variation <= 50
+        && data.provider in ['gemini', 'deterministic']
+        && data.posts is list && data.posts.size() == 3 && data.posts[0] is map
+        && data.generatedAt is string && data.generatedAt.size() >= 1 && data.generatedAt.size() <= 64
+        && data.updatedAtIso is string && data.updatedAtIso.size() >= 1 && data.updatedAtIso.size() <= 64
+        && data.updatedAt is timestamp;
     }
 
     // Private User Profiles (PII isolated to owner)
@@ -398,6 +557,96 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(entryId) && isOwner(userId);
       }
+
+      // Scanner Benchmark Ground-Truth Cases
+      match /benchmarkCases/{caseId} {
+        allow get: if isValidId(userId) && isValidId(caseId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(caseId)
+          && isOwner(userId)
+          && isValidBenchmarkCase(incoming(), userId, caseId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(caseId)
+          && isOwner(userId)
+          && isValidBenchmarkCase(incoming(), userId, caseId)
+          && incoming().userId == existing().userId
+          && incoming().caseId == existing().caseId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'contractOrHandle', 'expectedLabel', 'notes', 'lastResult', 'correct', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(caseId) && isOwner(userId);
+      }
+
+      // Frozen Scanner Benchmark Run Snapshots (immutable)
+      match /benchmarkRuns/{runId} {
+        allow get: if isValidId(userId) && isValidId(runId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(runId)
+          && isOwner(userId)
+          && isValidBenchmarkRun(incoming(), userId, runId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(runId) && isOwner(userId);
+      }
+    }
+
+    // Public-read, immutable Avp100x Lab reports (append-only; no silent edits or deletes)
+    // Note: AI Studio Starter Tier uses client SDK + verified auth create rules rather than Admin SDK.
+    match /labReports/{reportId} {
+      allow get: if isValidId(reportId);
+      allow list: if resource.data.disclaimer is string;
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidLabReport(incoming(), reportId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+
+      match /revisions/{revisionId} {
+        allow get: if isValidId(reportId) && isValidId(revisionId);
+        allow list: if resource.data.reportId == reportId;
+        allow create: if isVerifiedUser()
+          && isValidId(reportId)
+          && isValidId(revisionId)
+          && isValidLabRevision(incoming(), reportId, revisionId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/labReports/$(reportId));
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // Admin-only Dual-Profile Daily X Post Studio
+    match /adminProfiles/{profileId} {
+      allow get: if isAdmin() && profileId in ['toxicology', 'avp100x'];
+      allow list: if isAdmin() && resource.data.profileId in ['toxicology', 'avp100x'];
+      allow create, update: if isAdmin()
+        && profileId in ['toxicology', 'avp100x']
+        && isValidAdminBrandProfile(incoming(), profileId)
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /adminDailyPosts/{batchId} {
+      allow get: if isAdmin() && isValidId(batchId);
+      allow list: if isAdmin() && resource.data.profileId in ['toxicology', 'avp100x'];
+      allow create, update: if isAdmin()
+        && isValidId(batchId)
+        && isValidAdminDailyPostBatch(incoming(), batchId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(batchId);
     }
   }
 }

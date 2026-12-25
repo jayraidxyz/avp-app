@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="splitAccent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E62B2B" />
+      <stop offset="50%" stop-color="#E62B2B" />
+      <stop offset="50%" stop-color="#E06C47" />
+      <stop offset="100%" stop-color="#E06C47" />
+    </linearGradient>
+    <radialGradient id="bgGlow" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#191216" />
+      <stop offset="100%" stop-color="#050507" />
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bgGlow)" />
+  <rect x="20" y="20" width="472" height="472" rx="80" fill="none" stroke="url(#splitAccent)" stroke-width="6" stroke-opacity="0.55" />
+  <line x1="256" y1="68" x2="256" y2="444" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="3" />
+  <!-- Left Half Crown (Toxicology Crimson) -->
+  <path
+    d="M112 344 L112 184 L184 248 L256 136 L256 344 Z"
+    fill="#E62B2B"
+    fill-opacity="0.18"
+    stroke="#E62B2B"
+    stroke-width="20"
+    stroke-linejoin="round"
+    stroke-linecap="round"
+  />
+  <!-- Right Half Crown (AVP100x Warm Orange) -->
+  <path
+    d="M256 136 L328 248 L400 184 L400 344 L256 344 Z"
+    fill="#E06C47"
+    fill-opacity="0.18"
+    stroke="#E06C47"
+    stroke-width="20"
+    stroke-linejoin="round"
+    stroke-linecap="round"
+  />
+  <!-- Crown Base Bar -->
+  <line x1="128" y1="382" x2="256" y2="382" stroke="#E62B2B" stroke-width="20" stroke-linecap="round" />
+  <line x1="256" y1="382" x2="384" y2="382" stroke="#E06C47" stroke-width="20" stroke-linecap="round" />
+  <!-- Center Axis Diamond -->
+  <polygon points="256,112 274,136 256,160 238,136" fill="#FFFFFF" />
+</svg>

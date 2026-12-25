@@ -14,7 +14,15 @@ import { OperationType, db, handleFirestoreError } from './firebase';
 import { RULES_VERSION } from './rules';
 import type { PromptHistoryEntry, PromptModel, PromptPreset } from '../types';
 import type { WatchlistItem } from '../types/lab';
-import type { ScanResult, ScanVerdict, TrackRecordEntry } from '../types/screening';
+import type {
+  BenchmarkCase,
+  BenchmarkMetricsSnapshot,
+  BenchmarkRun,
+  BenchmarkRunCaseSnapshot,
+  ScanResult,
+  ScanVerdict,
+  TrackRecordEntry,
+} from '../types/screening';
 
 const MAX_SYNC_ITEMS = 50;
 
@@ -459,6 +467,191 @@ export async function deleteCloudPromptHistoryEntry(uid: string, rawId: string):
   const path = `users/${uid}/promptHistory/${entryId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'promptHistory', entryId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Scanner Benchmarks (/users/{uid}/benchmarkCases & /users/{uid}/benchmarkRuns)
+// ---------------------------------------------------------------------------
+
+function sanitizeScanResultForBenchmark(scan?: ScanResult): ScanResult | null {
+  if (!scan || typeof scan !== 'object') return null;
+  return {
+    id: sanitizeFirestoreId(scan.id || `scan_${Date.now()}`),
+    input: String(scan.input || 'unknown').slice(0, 240),
+    chain: String(scan.chain || 'unknown').slice(0, 40),
+    scannedAt: String(scan.scannedAt || new Date().toISOString()).slice(0, 64),
+    rulesVersion: String(scan.rulesVersion || RULES_VERSION).slice(0, 24),
+    verdict: normalizeVerdict(scan.verdict),
+    score:
+      typeof scan.score === 'number' && Number.isFinite(scan.score)
+        ? Math.round(clampNumber(scan.score, 0, 100))
+        : null,
+    stages: sanitizeStages(scan.stages),
+  };
+}
+
+export async function fetchCloudBenchmarkCases(uid: string): Promise<BenchmarkCase[]> {
+  const path = `users/${uid}/benchmarkCases`;
+  try {
+    const q = query(
+      collection(db, path),
+      where('userId', '==', uid),
+      orderBy('updatedAt', 'desc'),
+      limit(100),
+    );
+    const snap = await getDocs(q);
+    const items: BenchmarkCase[] = [];
+    snap.forEach((d) => {
+      const data = d.data();
+      items.push({
+        id: String(data.caseId || d.id),
+        label: String(data.label || ''),
+        contractOrHandle: String(data.contractOrHandle || ''),
+        expectedLabel: data.expectedLabel === 'LEGIT' ? 'LEGIT' : 'RUG',
+        notes: String(data.notes || ''),
+        ...(data.lastResult ? { lastResult: data.lastResult as ScanResult } : {}),
+        ...(typeof data.correct === 'boolean' ? { correct: data.correct } : {}),
+      });
+    });
+    return items;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function upsertCloudBenchmarkCase(
+  uid: string,
+  item: BenchmarkCase,
+  isUpdate = false,
+): Promise<void> {
+  const caseId = sanitizeFirestoreId(item.id, `case_${Date.now()}`);
+  const path = `users/${uid}/benchmarkCases/${caseId}`;
+  try {
+    const ref = doc(db, 'users', uid, 'benchmarkCases', caseId);
+    const payload: Record<string, unknown> = {
+      userId: uid,
+      caseId,
+      label: String(item.label || 'Case').trim().slice(0, 80) || 'Case',
+      contractOrHandle: String(item.contractOrHandle || 'unknown').trim().slice(0, 200) || 'unknown',
+      expectedLabel: item.expectedLabel === 'LEGIT' ? 'LEGIT' : 'RUG',
+      notes: String(item.notes || '').slice(0, 400),
+      lastResult: sanitizeScanResultForBenchmark(item.lastResult),
+      correct: typeof item.correct === 'boolean' ? item.correct : null,
+      updatedAt: serverTimestamp(),
+    };
+    if (!isUpdate) {
+      payload.createdAt = serverTimestamp();
+    }
+    await setDoc(ref, payload, { merge: isUpdate });
+  } catch (err) {
+    handleFirestoreError(err, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCloudBenchmarkCase(uid: string, rawId: string): Promise<void> {
+  const caseId = sanitizeFirestoreId(rawId);
+  const path = `users/${uid}/benchmarkCases/${caseId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'benchmarkCases', caseId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchCloudBenchmarkRuns(uid: string): Promise<BenchmarkRun[]> {
+  const path = `users/${uid}/benchmarkRuns`;
+  try {
+    const q = query(
+      collection(db, path),
+      where('userId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      limit(40),
+    );
+    const snap = await getDocs(q);
+    const items: BenchmarkRun[] = [];
+    snap.forEach((d) => {
+      const data = d.data();
+      items.push({
+        id: String(data.runId || d.id),
+        name: String(data.name || 'Frozen Run'),
+        createdAt: String(data.runCreatedAt || new Date().toISOString()),
+        rulesVersion: String(data.rulesVersion || RULES_VERSION),
+        casesHash: String(data.casesHash || ''),
+        caseCount: typeof data.caseCount === 'number' ? data.caseCount : 0,
+        metrics: data.metrics as BenchmarkMetricsSnapshot,
+        results: Array.isArray(data.results)
+          ? (data.results as BenchmarkRunCaseSnapshot[])
+          : [],
+      });
+    });
+    return items;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function createCloudBenchmarkRun(uid: string, run: BenchmarkRun): Promise<void> {
+  const runId = sanitizeFirestoreId(run.id, `run_${Date.now()}`);
+  const path = `users/${uid}/benchmarkRuns/${runId}`;
+  try {
+    const boundedResults = (Array.isArray(run.results) ? run.results : [])
+      .slice(0, 100)
+      .map((r) => ({
+        caseId: sanitizeFirestoreId(r.caseId || 'case'),
+        label: String(r.label || '').slice(0, 80),
+        contractOrHandle: String(r.contractOrHandle || '').slice(0, 200),
+        expectedLabel: r.expectedLabel === 'LEGIT' ? 'LEGIT' : 'RUG',
+        verdict: r.verdict ? normalizeVerdict(r.verdict) : null,
+        score:
+          typeof r.score === 'number' && Number.isFinite(r.score)
+            ? Math.round(clampNumber(r.score, 0, 100))
+            : null,
+        correct: typeof r.correct === 'boolean' ? r.correct : null,
+      }));
+
+    await setDoc(doc(db, 'users', uid, 'benchmarkRuns', runId), {
+      userId: uid,
+      runId,
+      name: String(run.name || 'Frozen Run').trim().slice(0, 80) || 'Frozen Run',
+      runCreatedAt: String(run.createdAt || new Date().toISOString()).slice(0, 64),
+      rulesVersion: String(run.rulesVersion || RULES_VERSION).slice(0, 24),
+      casesHash: String(run.casesHash || 'pending').slice(0, 128),
+      caseCount: Math.round(clampNumber(Number(run.caseCount) || 1, 1, 200)),
+      metrics: {
+        totalCases: Math.max(0, Number(run.metrics?.totalCases) || 0),
+        evaluatedCount: Math.max(0, Number(run.metrics?.evaluatedCount) || 0),
+        abstainedCount: Math.max(0, Number(run.metrics?.abstainedCount) || 0),
+        tp: Math.max(0, Number(run.metrics?.tp) || 0),
+        fn: Math.max(0, Number(run.metrics?.fn) || 0),
+        fp: Math.max(0, Number(run.metrics?.fp) || 0),
+        tn: Math.max(0, Number(run.metrics?.tn) || 0),
+        rugAbstained: Math.max(0, Number(run.metrics?.rugAbstained) || 0),
+        legitAbstained: Math.max(0, Number(run.metrics?.legitAbstained) || 0),
+        accuracy:
+          typeof run.metrics?.accuracy === 'number' ? run.metrics.accuracy : null,
+        precision:
+          typeof run.metrics?.precision === 'number' ? run.metrics.precision : null,
+        recall:
+          typeof run.metrics?.recall === 'number' ? run.metrics.recall : null,
+        fpr: typeof run.metrics?.fpr === 'number' ? run.metrics.fpr : null,
+        fnr: typeof run.metrics?.fnr === 'number' ? run.metrics.fnr : null,
+      },
+      results: boundedResults,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCloudBenchmarkRun(uid: string, rawId: string): Promise<void> {
+  const runId = sanitizeFirestoreId(rawId);
+  const path = `users/${uid}/benchmarkRuns/${runId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'benchmarkRuns', runId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }

@@ -103,6 +103,85 @@ body {
   background-size: 36px 36px;
 }
 
+/* AVP100x scoped Light Mode — keeps Crossover & Lab strictly obsidian */
+.avp-light {
+  color-scheme: light;
+  background-color: #faf9f7 !important;
+  color: #18181b !important;
+}
+.avp-light header {
+  background-color: rgba(250, 249, 247, 0.94) !important;
+  border-color: #e4e1dc !important;
+}
+.avp-light .avp-subbar {
+  background-color: #f3f1ed !important;
+  border-color: #e4e1dc !important;
+}
+.avp-light .avp-grid-bg {
+  background-image:
+    linear-gradient(rgba(201, 86, 50, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(201, 86, 50, 0.09) 1px, transparent 1px);
+}
+.avp-light [class*="bg-[#111115]"],
+.avp-light [class*="bg-[#0D0D11]"] {
+  background-color: #ffffff !important;
+}
+.avp-light [class*="bg-[#070709]"],
+.avp-light [class*="bg-[#0B0B0E]"],
+.avp-light [class*="bg-[#16161B]"],
+.avp-light [class*="bg-[#151519]"] {
+  background-color: #f3f1ed !important;
+}
+.avp-light [class*="bg-white/5"] {
+  background-color: rgba(24, 24, 27, 0.05) !important;
+}
+.avp-light [class*="border-white/10"],
+.avp-light [class*="border-white/15"],
+.avp-light [class*="border-white/20"] {
+  border-color: #dcd8d2 !important;
+}
+.avp-light .text-white {
+  color: #18181b !important;
+}
+.avp-light [class*="text-[#E4E4E7]"],
+.avp-light [class*="text-[#D4D4D8]"] {
+  color: #3f3f46 !important;
+}
+.avp-light [class*="text-[#B4B4BE]"],
+.avp-light [class*="text-[#71717A]"] {
+  color: #52525b !important;
+}
+.avp-light .avp-keep-white,
+.avp-light .bg-\[\#E62B2B\] {
+  color: #ffffff !important;
+}
+.avp-light [class*="bg-[#191920]"] {
+  background-color: #18181b !important;
+  color: #ffffff !important;
+}
+.avp-light [class*="bg-[#191920]"]:hover {
+  background-color: #e62b2b !important;
+}
+.avp-light [class*="bg-[#E06C47]"] {
+  color: #09090b !important;
+}
+.avp-light [class*="placeholder:text-[#71717A]"]::placeholder {
+  color: #71717a !important;
+}
+.avp-light [class*="text-[#F5B099]"],
+.avp-light [class*="text-[#FDB8A1]"] {
+  color: #9a3412 !important;
+}
+.avp-light [class*="from-[#111115]"] {
+  --tw-gradient-from: #ffffff !important;
+}
+.avp-light .hover\:bg-\[\#E62B2B\]:hover,
+.avp-light .hover\:bg-\[\#E62B2B\]:hover span,
+.avp-light .hover\:bg-\[\#E62B2B\]:hover svg {
+  background-color: #e62b2b !important;
+  color: #ffffff !important;
+}
+
 @keyframes crossover-marquee {
   0% {
     transform: translate3d(0, 0, 0);

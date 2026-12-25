@@ -23,6 +23,7 @@ import type {
   BenchmarkRun,
 } from '../types/screening';
 import { benchmarkRunStore, benchmarkStore } from '../lib/storage';
+import { useCloudVault } from '../context/CloudVaultContext';
 import { RULES_VERSION } from '../lib/rules';
 import { hashBenchmarkCases } from '../lib/chain';
 import {
@@ -134,14 +135,35 @@ const MetricCard: React.FC<{ item: MetricCardItem }> = ({ item }) => (
 );
 
 export const BenchmarkPage: React.FC = () => {
+  const {
+    cloudSynced,
+    benchmarkCases: cloudCases,
+    benchmarkRuns: cloudRuns,
+    saveBenchmarkCase,
+    replaceBenchmarkCases,
+    removeBenchmarkCase,
+    clearBenchmarkCases,
+    saveBenchmarkRun,
+  } = useCloudVault();
+
   const initialRead = useMemo(() => benchmarkStore.tryList(), []);
-  const [cases, setCases] = useState<BenchmarkCase[]>(initialRead.items);
+  const [cases, setCases] = useState<BenchmarkCase[]>(() =>
+    cloudCases.length > 0 ? cloudCases : initialRead.items,
+  );
   const [frozenRuns, setFrozenRuns] = useState<BenchmarkRun[]>(() =>
-    benchmarkRunStore.list(),
+    cloudRuns.length > 0 ? cloudRuns : benchmarkRunStore.list(),
   );
   const [currentCasesHash, setCurrentCasesHash] = useState<string>('');
   const [runNameInput, setRunNameInput] = useState('');
   const [freezeStatus, setFreezeStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCases(cloudCases);
+  }, [cloudCases]);
+
+  useEffect(() => {
+    setFrozenRuns(cloudRuns);
+  }, [cloudRuns]);
 
   const [benchError, setBenchError] = useState<string | null>(initialRead.error);
   const [failedRunIds, setFailedRunIds] = useState<string[]>([]);
@@ -221,6 +243,7 @@ export const BenchmarkPage: React.FC = () => {
     };
 
     updateCases((prev) => [newCase, ...prev]);
+    void saveBenchmarkCase(newCase, false);
     setLabelInput('');
     setContractInput('');
     setNotesInput('');
@@ -228,6 +251,7 @@ export const BenchmarkPage: React.FC = () => {
 
   const handleDeleteCase = (id: string) => {
     updateCases((prev) => prev.filter((c) => c.id !== id));
+    void removeBenchmarkCase(id);
   };
 
   const handleClearAll = () => {
@@ -235,7 +259,7 @@ export const BenchmarkPage: React.FC = () => {
       setConfirmClear(true);
       return;
     }
-    benchmarkStore.clear();
+    void clearBenchmarkCases();
     setCases([]);
     setConfirmClear(false);
     setCsvStatus('Benchmark dataset cleared.');
@@ -255,7 +279,9 @@ export const BenchmarkPage: React.FC = () => {
         );
         return;
       }
-      updateCases((prev) => [...imported, ...prev]);
+      const nextList = [...imported, ...cases];
+      setCases(nextList);
+      void replaceBenchmarkCases(nextList);
       setCsvStatus(
         `Imported ${imported.length} case(s) from ${file.name}${
           skipped > 0 ? ` (${skipped} invalid row(s) skipped)` : ''
@@ -329,8 +355,7 @@ export const BenchmarkPage: React.FC = () => {
       })),
     };
 
-    const nextRuns = benchmarkRunStore.append(run);
-    setFrozenRuns(nextRuns);
+    await saveBenchmarkRun(run);
     setRunNameInput('');
     setFreezeStatus(
       `Frozen snapshot "${run.name}" under Rules v${run.rulesVersion} (cases SHA-256 ${run.casesHash.slice(0, 10)}…).`,
@@ -351,9 +376,11 @@ export const BenchmarkPage: React.FC = () => {
     try {
       const result = await runLabScanForInput(target.contractOrHandle, controller.signal);
       const correct = evaluateBenchmarkPrediction(target.expectedLabel, result.verdict);
+      const updatedCase: BenchmarkCase = { ...target, lastResult: result, correct };
       updateCases((prev) =>
-        prev.map((c) => (c.id === target.id ? { ...c, lastResult: result, correct } : c)),
+        prev.map((c) => (c.id === target.id ? updatedCase : c)),
       );
+      void saveBenchmarkCase(updatedCase, true);
       if (result.verdict === 'UNVERIFIED') {
         setFailedRunIds((prev) => (prev.includes(target.id) ? prev : [...prev, target.id]));
       } else {
@@ -401,9 +428,11 @@ export const BenchmarkPage: React.FC = () => {
           if (controller.signal.aborted) break;
 
           const correct = evaluateBenchmarkPrediction(item.expectedLabel, result.verdict);
+          const updatedItem: BenchmarkCase = { ...item, lastResult: result, correct };
           updateCases((prev) =>
-            prev.map((c) => (c.id === item.id ? { ...c, lastResult: result, correct } : c)),
+            prev.map((c) => (c.id === item.id ? updatedItem : c)),
           );
+          void saveBenchmarkCase(updatedItem, true);
           if (result.verdict === 'UNVERIFIED') {
             batchFailures.push(item.id);
           }
@@ -551,9 +580,14 @@ export const BenchmarkPage: React.FC = () => {
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-xs font-heading font-bold uppercase tracking-wider text-[#FF554A]">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-heading font-bold uppercase tracking-wider text-[#FF554A]">
             <CrownIcon className="w-4 h-4" glow />
             <span>Empirical Validation · Rules v{RULES_VERSION}</span>
+            {cloudSynced && (
+              <span className="font-mono-handle font-normal text-emerald-300 border border-emerald-400/40 bg-emerald-500/10 rounded-full px-2 py-0.5 text-[11px] normal-case tracking-normal">
+                Cloud Synced
+              </span>
+            )}
           </div>
           <h1 className="font-heading font-bold text-[28px] sm:text-[34px] text-white leading-tight">
             Scanner Benchmark

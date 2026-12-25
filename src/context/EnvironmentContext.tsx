@@ -281,7 +281,7 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
       modeOverride?: ViewingMode,
     ) => {
       if (typeof window === 'undefined') return;
-      let targetUrl = '/';
+      let targetUrl = '/crossover';
       if (nextEnv === 'avp') {
         targetUrl = '/avp100x';
       } else if (nextEnv === 'lab') {
@@ -290,7 +290,7 @@ export const EnvironmentProvider: React.FC<{ children: React.ReactNode }> = ({ c
         } else if (nextLabTab === 'methodology') {
           targetUrl = '/methodology';
         } else if (nextLabTab === 'crossover') {
-          targetUrl = '/';
+          targetUrl = '/crossover';
         } else if (scanInputValue) {
           targetUrl = `/lab?input=${encodeURIComponent(scanInputValue)}`;
         } else {
